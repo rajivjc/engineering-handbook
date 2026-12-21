@@ -30,9 +30,9 @@ red; ok "no stdin, TMPDIR unset, red -> 2" "$(env -u TMPDIR CLAUDE_CODE_REMOTE=t
 ok "bad project dir -> 0 with message" "$(j x | CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR=/nope bash .claude/hooks/on-stop.sh 2>/dev/null | jq -r .systemMessage | grep -c 'cannot cd')" 1
 printf 'check:\n\ttrue\n' > Makefile; sed 's|^GATE=.*|GATE="make check"|' .claude/hooks/on-stop.sh > "$W/os-make.sh"
 ok "GATE=\"make check\" passes" "$(j x F | CLAUDE_CODE_REMOTE=true bash "$W/os-make.sh" >/dev/null 2>&1; echo $?)" 0
-sed 's|^GATE=.*|GATE="bash scripts/\\"verify\\".sh"|' .claude/hooks/on-stop.sh > "$W/os-q.sh"; red
+sed 's|^GATE=.*|GATE="bash scripts/\\"ver\\\\ify\\".sh"|' .claude/hooks/on-stop.sh > "$W/os-q.sh"; red
 for i in 1 2 3; do j x G | CLAUDE_CODE_REMOTE=true bash "$W/os-q.sh" >/dev/null 2>&1; done
-ok "GATE with quotes -> valid JSON" "$(j x G | CLAUDE_CODE_REMOTE=true bash "$W/os-q.sh" 2>/dev/null | jq -e . >/dev/null && echo valid)" valid
+ok "GATE with quotes and backslashes -> valid JSON" "$(j x G | CLAUDE_CODE_REMOTE=true bash "$W/os-q.sh" 2>/dev/null | jq -e . >/dev/null && echo valid)" valid
 
 echo "== check-before-pr (gate red)"
 red
@@ -46,6 +46,9 @@ ok "--draft -> allow" "$(dec check-before-pr 'gh pr create --draft -t x')" allow
 ok "after && -> deny" "$(dec check-before-pr 'git push && gh pr create -t x')" deny
 ok "unrelated -> allow" "$(dec check-before-pr 'ls -la')" allow
 ok "create; branch -d elsewhere -> deny" "$(dec check-before-pr 'gh pr create -t x; git branch -d old')" deny
+ok "(gh pr create) subshell -> deny" "$(dec check-before-pr '(gh pr create -t x)')" deny
+ok "GH_REPO=o/r gh pr create -> deny" "$(dec check-before-pr 'GH_REPO=o/r gh pr create -t x')" deny
+ok "gh pr create 2>&1 -> deny" "$(dec check-before-pr 'gh pr create -t x 2>&1')" deny
 ok "create on second line -> deny" "$(dec check-before-pr $'git push\ngh pr create -t x')" deny
 green; ok "gate green -> allow" "$(dec check-before-pr 'gh pr create -t x')" allow
 sed 's|^GATE=.*|GATE="make check"|' .claude/hooks/check-before-pr.sh > .claude/hooks/cbp-make.sh
@@ -58,6 +61,12 @@ ok "--no-verify -> deny" "$(dec guard-main-branch 'git push --no-verify')" deny
 ok "git -C quoted path commit on main -> deny" "$(dec guard-main-branch 'git -C "/some/path" commit -m x')" deny
 ok "git --no-pager commit on main -> deny" "$(dec guard-main-branch 'git --no-pager commit -m x')" deny
 ok "bare git push on main -> deny" "$(dec guard-main-branch 'git push')" deny
+ok "push origin HEAD on main -> deny" "$(dec guard-main-branch 'git push origin HEAD')" deny
+ok "push -u origin HEAD on main -> deny" "$(dec guard-main-branch 'git push -u origin HEAD')" deny
+ok "push origin 2>&1 on main -> deny" "$(dec guard-main-branch 'git push origin 2>&1')" deny
+ok "(git commit) subshell on main -> deny" "$(dec guard-main-branch '(git commit -m x)')" deny
+ok "env FOO=1 git commit on main -> deny" "$(dec guard-main-branch 'env FOO=1 git commit -m x')" deny
+ok "VAR=x git commit on main -> deny" "$(dec guard-main-branch 'GIT_AUTHOR_NAME=x git commit -m x')" deny
 ok "checkout -b then commit, from main -> allow" "$(dec guard-main-branch 'git checkout -b feat/z && git commit -m x')" allow
 git checkout -q -b feat/x
 echo "== guard-main-branch (on feat/x)"
@@ -81,7 +90,22 @@ ok "checkout main, pull, new branch, commit -> allow" "$(dec guard-main-branch '
 ok "push branch # then main (comment) -> allow" "$(dec guard-main-branch 'git push origin feat/x # then main')" allow
 ok "commit, newline, git log -n 5 -> allow" "$(dec guard-main-branch $'git commit -m x\ngit log -n 5')" allow
 ok "switch main then push -> deny" "$(dec guard-main-branch 'git switch main && git push')" deny
+ok "push -u origin HEAD on branch -> allow" "$(dec guard-main-branch 'git push -u origin HEAD 2>&1')" allow
+ok "commit --no-veri (abbrev) -> deny" "$(dec guard-main-branch 'git commit --no-veri -m x')" deny
+ok "push --all -> deny" "$(dec guard-main-branch 'git push --all origin')" deny
+ok "push --mirror -> deny" "$(dec guard-main-branch 'git push --mirror origin')" deny
+ok "push main:main -> deny" "$(dec guard-main-branch 'git push origin main:main')" deny
+ok "restore file from main, commit -> allow" "$(dec guard-main-branch 'git checkout main -- src/a.ts && git commit -m x')" allow
+ok "checkout main file, commit -> allow" "$(dec guard-main-branch 'git checkout main src/a.ts && git commit -m x')" allow
+ok "checkout main, checkout -, commit -> allow" "$(dec guard-main-branch 'git checkout main && git checkout - && git commit -m x')" allow
+ok "heredoc message mentioning push main -> allow" "$(dec guard-main-branch $'git commit -F - <<EOF\nfix it\ngit push origin main\nEOF')" allow
 ok "push --tags -> allow" "$(dec guard-main-branch 'git push origin --tags')" allow
+
+ok "switch - (previous was main), commit -> deny" "$(dec guard-main-branch 'git switch - && git commit -m x')" deny
+mkdir -p "$W/other"; git -C "$W/other" init -q -b main; git -C "$W/other" commit -q --allow-empty -m i
+ok "git -C other-repo-on-main commit -> deny" "$(dec guard-main-branch "git -C $W/other commit -m x")" deny
+git -C "$W/other" checkout -q -b feat/o
+ok "git -C other-repo-on-branch commit -> allow" "$(dec guard-main-branch "git -C $W/other commit -m x")" allow
 
 echo "== jq missing"
 mkdir -p "$W/nojq"; for b in bash git cat sed tr; do ln -sf "$(command -v $b)" "$W/nojq/$b"; done

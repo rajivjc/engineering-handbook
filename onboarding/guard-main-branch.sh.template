@@ -7,11 +7,13 @@
 # reads command text, so a determined command (a script, an alias, `sh -c`) can
 # get past it. Where branch protection is available, turn it on as well.
 #
-# How it reads a command: quoted strings become a placeholder, comments are
-# dropped, and the command is split at newlines, ;, &&, || and |. Each part is
-# checked in order while tracking which branch a `git checkout`/`git switch`
-# would leave you on — so `git push && git checkout main` is fine, and
-# `git checkout main && git commit` is not.
+# How it reads a command: heredoc bodies and comments are dropped, quoted strings
+# become a placeholder, redirections like 2>&1 are removed, and the command is
+# split at newlines, ;, &&, || and |. Each part has leading `(`, `{`, `env`,
+# `command`, `time` and VAR=value stripped, then is checked in order while
+# tracking which branch each checkout/switch leaves HEAD on — so
+# `git push && git checkout main` is fine and `git checkout main && git commit`
+# is not.
 #
 # Requires: jq. Without it this hook blocks every Bash call and says why, rather
 # than silently allowing everything.
@@ -42,70 +44,134 @@ deny() {
   exit 0
 }
 
-# Quoted strings -> Q, then split into one part per line.
-# (Splitting is done in bash, not sed, so it works with macOS's BSD sed too.)
-parts=$(printf '%s\n' "$cmd" | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g" | sed -E 's/(^|[[:space:]])#.*$//')
-nl=$'\n'
+# 1. Drop heredoc bodies (a commit message is text, not commands).
+body=""; delim=""; nl=$'\n'
+while IFS= read -r line || [ -n "$line" ]; do
+  if [ -n "$delim" ]; then
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    [ "$trimmed" = "$delim" ] && delim=""
+    continue
+  fi
+  if [[ "$line" =~ \<\<-?[[:space:]]*[\'\"]?([A-Za-z_][A-Za-z0-9_]*)[\'\"]? ]]; then
+    delim="${BASH_REMATCH[1]}"
+  fi
+  body="$body$line$nl"
+done <<< "$cmd"
+
+# 2. Quoted strings -> Q; comments, then redirections like 2>&1, &> and >&2, removed.
+#    (Splitting is done in bash, not sed, so it works with macOS's BSD sed too.)
+parts=$(printf '%s' "$body" \
+  | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g" \
+  | sed -E 's/(^|[[:space:]])#.*$//; s/[0-9]*[<>]&[0-9-]*//g; s/&>>?/ /g')
 parts=${parts//&&/$nl}; parts=${parts//||/$nl}; parts=${parts//;/$nl}; parts=${parts//|/$nl}; parts=${parts//&/$nl}
 
-branch=$(git -C "${CLAUDE_PROJECT_DIR:-.}" branch --show-current 2>/dev/null || true)
+project="${CLAUDE_PROJECT_DIR:-.}"
+branch=$(git -C "$project" branch --show-current 2>/dev/null)
+prev=$(git -C "$project" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
 
 while IFS= read -r part; do
   read -ra t <<< "$part"
+  # Strip leading ( { ! env command time nohup and VAR=value.
+  while [ "${#t[@]}" -gt 0 ]; do
+    first="${t[0]}"; stripped="${first#[({!]}"
+    if [ "$stripped" != "$first" ]; then
+      if [ -n "$stripped" ]; then t[0]="$stripped"; else t=("${t[@]:1}"); fi
+      continue
+    fi
+    case "$first" in
+      env|command|time|nohup) t=("${t[@]:1}") ;;
+      *=*) if [[ "$first" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then t=("${t[@]:1}"); else break; fi ;;
+      *) break ;;
+    esac
+  done
   [ "${#t[@]}" -gt 0 ] && [ "${t[0]}" = "git" ] || continue
 
-  # Skip git's global options; refuse the one that disables hooks.
-  i=1
+  # Global options. -C <dir> retargets the repository; -c core.hooksPath skips hooks.
+  i=1; cur="$branch"
   while [ $i -lt ${#t[@]} ]; do
     case "${t[$i]}" in
-      -C|-c|--git-dir|--work-tree|--namespace)
-        if [ "${t[$i]}" = "-c" ] && [[ "${t[$((i+1))]:-}" == core.hooksPath=* || "${t[$((i+1))]:-}" == core.hookspath=* ]]; then
-          deny "Blocked: -c core.hooksPath skips the git hooks, like --no-verify. If a hook is wrong, fix the hook in its own PR."
+      -C)
+        dir="${t[$((i+1))]}"
+        if [ -n "$dir" ] && [ "$dir" != "Q" ] && [ "$dir" != "." ]; then
+          cur=$(cd "$project" 2>/dev/null && git -C "$dir" branch --show-current 2>/dev/null)
+          [ -n "$cur" ] || cur="?"
         fi
         i=$((i+2)) ;;
+      -c)
+        case "${t[$((i+1))]}" in
+          core.hooksPath*|core.hookspath*)
+            deny "Blocked: -c core.hooksPath skips the git hooks, like --no-verify. If a hook is wrong, fix the hook in its own PR." ;;
+        esac
+        i=$((i+2)) ;;
+      --git-dir|--work-tree|--namespace) i=$((i+2)) ;;
       -*) i=$((i+1)) ;;
       *) break ;;
     esac
   done
-  sub="${t[$i]:-}"; args=("${t[@]:$((i+1))}")
+  sub="${t[$i]}"; args=("${t[@]:$((i+1))}")
+
+  # --no-verify, including the abbreviations git accepts (--no-ver, --no-veri, …).
+  if [ "$sub" = "commit" ] || [ "$sub" = "push" ]; then
+    for a in "${args[@]}"; do
+      a="${a%%=*}"
+      if [ ${#a} -ge 8 ] && [[ "--no-verify" == "$a"* ]]; then
+        deny "Blocked: --no-verify skips the git hooks. If a hook is wrong, fix the hook in its own PR."
+      fi
+    done
+  fi
 
   case "$sub" in
     checkout|switch)
-      # Track where this command leaves HEAD: the last non-flag argument, or the -b/-c/-B target.
-      new=""
-      for ((k=0; k<${#args[@]}; k++)); do
+      # Only a branch switch moves HEAD: one plain argument, or -b/-c/-B <new>.
+      # `checkout main -- file` or `checkout main file` restores files and doesn't.
+      new=""; plain=(); saw_dashdash=0; k=0
+      while [ $k -lt ${#args[@]} ]; do
         case "${args[$k]}" in
-          -b|-B|-c|-C|--create|--force-create|--orphan) new="${args[$((k+1))]:-}"; k=$((k+1)) ;;
-          --) break ;;
+          -b|-B|-c|-C|--create|--force-create|--orphan) new="${args[$((k+1))]}"; k=$((k+1)) ;;
+          --) saw_dashdash=1; break ;;
+          -) plain+=("-") ;;
           -*) ;;
-          *) [ -z "$new" ] && new="${args[$k]}" ;;
+          *) plain+=("${args[$k]}") ;;
         esac
+        k=$((k+1))
       done
-      [ -n "$new" ] && branch="$new" ;;
+      if [ -n "$new" ]; then
+        prev="$branch"; branch="$new"
+      elif [ ${#plain[@]} -eq 1 ] && [ $saw_dashdash = 0 ]; then
+        if [ "${plain[0]}" = "-" ]; then
+          tmp="$branch"; branch="${prev:-?}"; prev="$tmp"
+        else
+          prev="$branch"; branch="${plain[0]}"
+        fi
+      fi ;;
     commit)
       for a in "${args[@]}"; do
-        if [ "$a" = "--no-verify" ] || [[ "$a" =~ ^-[A-Za-z]*n[A-Za-z]*$ ]]; then
-          deny "Blocked: --no-verify (or commit -n) skips the pre-commit hooks. If a hook is wrong, fix the hook in its own PR."
+        if [[ "$a" =~ ^-[A-Za-z]*n[A-Za-z]*$ ]]; then
+          deny "Blocked: commit -n is --no-verify and skips the pre-commit hooks. If a hook is wrong, fix the hook in its own PR."
         fi
       done
-      if [ "$branch" = "$PROTECTED" ]; then
-        deny "Blocked: this commits on $PROTECTED, which is never committed to directly. Create a branch first: git checkout -b <type>/<slug>."
+      if [ "$cur" = "$PROTECTED" ] || [ "$cur" = "?" ]; then
+        deny "Blocked: this commits on $PROTECTED (or on a branch this hook can't work out), which is never committed to directly. Create a branch first: git checkout -b <type>/<slug>."
       fi ;;
     push)
-      refspec=0
+      positional=0
       for a in "${args[@]}"; do
-        [ "$a" = "--no-verify" ] && deny "Blocked: --no-verify skips the pre-push hooks. If a hook is wrong, fix the hook in its own PR."
         case "$a" in
+          --all|--mirror)
+            deny "Blocked: git push $a pushes every branch, including $PROTECTED. Push your branch by name." ;;
           -*) ;;
-          *) refspec=$((refspec+1))
-             dst="${a##*:}"; dst="${dst#+}"; dst="${dst#refs/heads/}"
-             if [ "$dst" = "$PROTECTED" ]; then
-               deny "Blocked: this pushes to $PROTECTED, which is never pushed to directly. Push your branch and open a PR."
+          *) positional=$((positional+1))
+             [ $positional -eq 1 ] && continue          # the remote
+             dst="${a##*:}"; dst="${dst#+}"
+             if [ "$dst" = "HEAD" ] || [ "$dst" = "@" ]; then dst="$cur"; fi
+             dst="${dst#refs/heads/}"
+             if [ "$dst" = "$PROTECTED" ] || [ "$dst" = "?" ]; then
+               deny "Blocked: this pushes to $PROTECTED (or to a branch this hook can't work out), which is never pushed to directly. Push your branch and open a PR."
              fi ;;
         esac
       done
       # A bare `git push` (or `git push origin`) pushes the current branch.
-      if [ $refspec -le 1 ] && [ "$branch" = "$PROTECTED" ]; then
+      if [ $positional -le 1 ] && { [ "$cur" = "$PROTECTED" ] || [ "$cur" = "?" ]; }; then
         deny "Blocked: this pushes $PROTECTED, which is never pushed to directly. Push your branch and open a PR."
       fi ;;
   esac

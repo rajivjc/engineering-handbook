@@ -28,16 +28,31 @@ fi
 
 cmd=$(jq -r '.tool_input.command // empty') || exit 0
 
-# Quoted strings -> Q (so a title like "fix -d flag" can't look like a flag), then
-# split at newlines, ;, &&, || and | so only the `gh pr create` part is read.
+# Quoted strings -> Q (so a title like "fix -d flag" can't look like a flag) and
+# redirections like 2>&1 removed, then split at newlines, ;, &&, || and | so only
+# the `gh pr create` part is read.
 # (Splitting is done in bash, not sed, so it works with macOS's BSD sed too.)
-parts=$(printf '%s\n' "$cmd" | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g")
+parts=$(printf '%s\n' "$cmd" | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g" | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>>?/ /g')
 nl=$'\n'
 parts=${parts//&&/$nl}; parts=${parts//||/$nl}; parts=${parts//;/$nl}; parts=${parts//|/$nl}; parts=${parts//&/$nl}
 
 needs_gate=0
 while IFS= read -r part; do
   read -ra t <<< "$part"
+  # Strip leading ( { ! env command time nohup and VAR=value, so `GH_REPO=o/r gh pr create`
+  # and `(gh pr create)` are still recognised.
+  while [ "${#t[@]}" -gt 0 ]; do
+    first="${t[0]}"; stripped="${first#[({!]}"
+    if [ "$stripped" != "$first" ]; then
+      if [ -n "$stripped" ]; then t[0]="$stripped"; else t=("${t[@]:1}"); fi
+      continue
+    fi
+    case "$first" in
+      env|command|time|nohup) t=("${t[@]:1}") ;;
+      *=*) if [[ "$first" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then t=("${t[@]:1}"); else break; fi ;;
+      *) break ;;
+    esac
+  done
   [ "${#t[@]}" -ge 3 ] && [ "${t[0]}" = "gh" ] && [ "${t[1]}" = "pr" ] || continue
   [ "${t[2]}" = "create" ] || [ "${t[2]}" = "new" ] || continue
   draft=0

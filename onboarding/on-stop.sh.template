@@ -32,8 +32,8 @@ mkdir -p "$STATE_DIR" 2>/dev/null || STATE_DIR="${TMPDIR:-/tmp}"
 LOG="$STATE_DIR/$key.log"
 TRIES="$STATE_DIR/$key.tries"
 
-say() {  # systemMessage JSON on stdout, with quotes and backslashes made safe
-  local m=${1//\\/\\\\}; m=${m//\"/\'}
+say() {  # systemMessage JSON on stdout. tr, not ${//}, so bash 3.2 escapes the same way.
+  local m; m=$(printf '%s' "$1" | tr -d '\\' | tr '"' "'")
   printf '{"systemMessage": "%s"}\n' "$m"
 }
 
