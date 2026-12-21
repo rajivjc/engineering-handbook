@@ -72,11 +72,11 @@ Faster checks during development are fine — `npx vitest <file>` for the test y
 
 “Every session ends with running this script” is an instruction, and an agent can skip an instruction — run part of the gate, run it before its last edit, or lose the instruction when its context is compacted. Three mechanical checks close that gap; all three call the same `scripts/verify.sh`, so they can't drift apart:
 
-- **A Stop hook** runs the gate when the agent tries to finish. Exit `0` lets it stop; exit `2` sends the failure back and it keeps working. Any other exit code is read as a broken hook and the agent stops anyway, so a failing check must become exit `2`. Template: [`onboarding/on-stop.sh.template`](../onboarding/on-stop.sh.template).
+- **A Stop hook** runs the gate when the agent tries to finish (in cloud sessions by default; locally only if you opt in, because hooks run outside the sandbox). Exit `0` lets it stop; exit `2` sends the failure back and it keeps working. Any other exit code is read as a broken hook and the agent stops anyway, so a failing check must become exit `2`. Template: [`onboarding/on-stop.sh.template`](../onboarding/on-stop.sh.template).
 - **A pre-PR hook** refuses `gh pr create` while the gate is red. Template: [`onboarding/check-before-pr.sh.template`](../onboarding/check-before-pr.sh.template).
 - **CI** runs it on every PR, and branch protection requires that job by name.
 
-Deny edits to `scripts/verify.sh` in `.claude/settings.json`, so the agent can't make the gate pass by changing the gate. See [`process/guardrails-over-prompts.md`](guardrails-over-prompts.md).
+Deny edits to `scripts/verify.sh` in `.claude/settings.json`, and list it in CODEOWNERS, so the agent can't make the gate pass by changing the gate. The deny rule covers Claude's edit tools; the sandbox and CODEOWNERS cover changes made through the shell. See [`process/guardrails-over-prompts.md`](guardrails-over-prompts.md).
 
 ## Anti-patterns
 

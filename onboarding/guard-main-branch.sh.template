@@ -1,18 +1,31 @@
 #!/usr/bin/env bash
-# .claude/hooks/guard-main-branch.sh — PreToolUse/Bash: no commits or pushes on main, no --no-verify.
+# .claude/hooks/guard-main-branch.sh — PreToolUse/Bash: no commits or pushes to main, no skipped git hooks.
 #
 # Adapted from rajivjc/trend-join. See process/guardrails-over-prompts.md, layer 4.
-# Most useful where branch protection isn't available (e.g. a private repository
-# on a free GitHub plan); harmless alongside it.
 #
-# Runs on every Bash call, so the non-matching path stays cheap: one string test,
-# no subprocess, exit 0.
+# A guard against honest mistakes, not a replacement for branch protection: it
+# matches command text, so a determined command (a script, an alias, `sh -c`)
+# can get past it. Where branch protection is available, turn it on as well.
+#
+# Requires: jq. Without it this hook blocks every Bash call and says why, rather
+# than silently allowing everything.
+#
+# Runs on every Bash call, so the non-matching path stays cheap.
 set -uo pipefail
 
 PROTECTED="main"   # {{TODO: your default branch}}
 
-cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
-[[ "$cmd" == *"git commit"* || "$cmd" == *"git push"* ]] || exit 0
+if ! command -v jq >/dev/null 2>&1; then
+  echo "guard-main-branch hook: jq is not installed, so this hook can't read the command. Install jq (see onboarding/new-project-bootstrap.md, Step 6)." >&2
+  exit 2
+fi
+
+cmd=$(jq -r '.tool_input.command // empty') || exit 0
+flat=$(printf '%s' "$cmd" | tr -s '[:space:]' ' ')
+bare=$(printf '%s' "$flat" | sed -E "s/\"[^\"]*\"//g; s/'[^']*'//g")
+
+# Cheap exit for anything that isn't a git commit or push (allowing `git -C dir`).
+[[ "$bare" =~ git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+(commit|push)([[:space:]]|$) ]] || exit 0
 
 deny() {
   jq -n --arg r "$1" '{
@@ -25,13 +38,25 @@ deny() {
   exit 0
 }
 
-if [[ "$cmd" == *"--no-verify"* ]]; then
-  deny "Blocked: --no-verify skips the pre-commit hooks. If a hook is wrong, fix the hook in its own PR."
+# --no-verify, or its short form -n on a commit.
+if [[ "$bare" =~ (^|[[:space:]])--no-verify([[:space:]]|=|$) ]] \
+   || [[ "$bare" =~ commit([[:space:]]+[^;&|]*)?[[:space:]]-[A-Za-z]*n[A-Za-z]*([[:space:]]|$) ]]; then
+  deny "Blocked: --no-verify (or commit -n) skips the pre-commit hooks. If a hook is wrong, fix the hook in its own PR."
+fi
+
+# A push that names the protected branch, from any branch: `push origin main`, `HEAD:main`, `+main`.
+if [[ "$bare" =~ push([[:space:]]+[^;&|]*)?[[:space:]:+]$PROTECTED([[:space:]]|$|[;&|]) ]]; then
+  deny "Blocked: this pushes to $PROTECTED, which is never pushed to directly. Push your branch and open a PR."
+fi
+
+# A command that switches to the protected branch before committing or pushing.
+if [[ "$bare" =~ (checkout|switch)[[:space:]]+$PROTECTED([[:space:]]|$|[;&|]) ]]; then
+  deny "Blocked: this switches to $PROTECTED and then commits or pushes. Work on a branch."
 fi
 
 branch=$(git -C "${CLAUDE_PROJECT_DIR:-.}" branch --show-current 2>/dev/null) || exit 0
 if [[ "$branch" == "$PROTECTED" ]]; then
-  deny "Blocked: this writes to $PROTECTED, which is never committed or pushed to directly. Create a branch first."
+  deny "Blocked: HEAD is $PROTECTED, which is never committed or pushed to directly. Create a branch first: git checkout -b <type>/<slug>."
 fi
 
 exit 0

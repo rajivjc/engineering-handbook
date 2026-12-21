@@ -44,32 +44,31 @@ The test for each rule: *if the agent gets this wrong once, can you take it back
 
 Commit `.claude/settings.json` at the repository root so every session and every collaborator gets it. Start from [`onboarding/claude-settings.template.json`](../onboarding/claude-settings.template.json):
 
+An abridged view of what it denies:
+
 ```json
 {
   "permissions": {
     "deny": [
-      "Read(/.env)",
-      "Read(/.env.local)",
-      "Bash(git * --hard*)",
-      "Bash(git checkout -- *)",
-      "Bash(git stash drop *)",
-      "Bash(git clean *)",
-      "Bash(git restore *)",
-      "Bash(gh pr merge *)",
-      "Bash(gh api *merge*)",
-      "Edit(/.claude/settings*.json)",
-      "Edit(/.claude/hooks/**)",
-      "Edit(/scripts/verify.sh)"
+      "Read(/.env)", "Read(/.env.local)", "Read(/**/.env)",
+      "Bash(git * --hard*)", "Bash(git clean *)", "Bash(git restore *)",
+      "Bash(git checkout -- *)", "Bash(git checkout -f*)", "Bash(git stash drop *)",
+      "Bash(git branch -D *)", "Bash(git push --force*)", "Bash(git push -f*)",
+      "Bash(gh pr merge)", "Bash(gh pr merge *)", "Bash(gh api *merge*)",
+      "Edit(/.claude/settings*.json)", "Edit(/.claude/hooks/**)", "Edit(/scripts/verify.sh)"
     ]
   }
 }
 ```
 
-The last three protect the checks themselves. An agent that can edit the gate can make the gate pass. Add the project's own load-bearing files to that list (acceptance tests, a validator, a pre-registered hypothesis). Because these rules also stop the agent *creating* those files, write the gate and hooks first, then add the settings file.
+The template has the full list, including `.env.production` and `.env.*.local` at any depth. `.env.example` is deliberately left readable.
+
+The three `Edit(...)` rules protect the checks themselves. An agent that can edit the gate can make the gate pass. Add the project's own load-bearing files to that list (a validator, a pre-registered hypothesis, acceptance tests once agreed). Because these rules also stop the agent *creating* those files, write the gate and hooks first, then add the settings file. If acceptance tests are on the list, a human writes them, or approves the agent's draft before the rule goes on.
 
 Known limits, stated rather than glossed:
 
 - Bash rules match the command *text*. `Bash(git checkout -- *)` does not catch `git checkout .` or `sh -c '…'`. Deny rules narrow the common path; they are not a sandbox.
+- `Edit(...)` rules govern Claude's file-editing tools, not the shell. Without the sandbox, `sed -i scripts/verify.sh` through Bash still works. The sandbox (layer 3) and CODEOWNERS (layer 5) close that gap.
 - The file is only loaded when the session starts from the repository root.
 - Rules for your home folder (`Read(~/.ssh/**)`, `Read(~/.aws/**)`) belong in your own `~/.claude/settings.json`, not the repository's.
 - Find ignored secret files you may have forgotten with `git ls-files --others --ignored --exclude-standard --directory`.
@@ -101,17 +100,21 @@ Approving every tool call by hand doesn't scale, and `--dangerously-skip-permiss
 
 **Acceptance tests first.** Write them before the change and review them before the diff — they're shorter. Prefer end-to-end, property, and differential tests; unit tests can all pass while the feature is broken. This is the same discipline as [`decisions/examples/deliberate-violation-verification.md`](../decisions/examples/deliberate-violation-verification.md): a test you haven't seen fail isn't tested.
 
-**A Stop hook runs the gate.** When the agent tries to finish, the hook runs [`scripts/verify.sh`](four-step-verification-gate.md). Exit `0` lets it stop. Exit `2` sends stderr back to the agent and it keeps working. Any other exit code is treated as a broken hook and the agent stops anyway — so a script must convert a failing check into exit `2`, never let it fall through as `1`. Use [`onboarding/on-stop.sh.template`](../onboarding/on-stop.sh.template), which also caps retries at three so a check that can never pass doesn't trap the session.
+**A Stop hook runs the gate.** When the agent tries to finish, the hook runs [`scripts/verify.sh`](four-step-verification-gate.md). Exit `0` lets it stop. Exit `2` sends stderr back to the agent and it keeps working. Any other exit code is treated as a broken hook and the agent stops anyway — so a script must convert a failing check into exit `2`, never let it fall through as `1`. Use [`onboarding/on-stop.sh.template`](../onboarding/on-stop.sh.template), which also caps retries at three so a check that can never pass doesn't trap the session. Its retry count and log are kept per session, so two repositories or two parallel sessions can't share them.
 
-Hooks run outside the sandbox and time out after ten minutes. The template therefore only acts in cloud sessions by default; locally, the pre-PR hook below covers the same ground.
+Hooks run outside the sandbox and time out after ten minutes. So the Stop hook template **only acts in cloud sessions by default** (`CLAUDE_CODE_REMOTE=true`). On a laptop it does nothing unless you set `ON_STOP_LOCAL=1`; there, the pre-PR hook below and CI carry the gate. Keep the gate under the hook timeout, or a long gate times out and stops gating.
 
-**A pre-PR hook blocks opening a PR on a red tree.** [`onboarding/check-before-pr.sh.template`](../onboarding/check-before-pr.sh.template), adapted from `trend-join`'s `.claude/hooks/check-before-pr.sh`, is a `PreToolUse` hook that fires only on `gh pr create`, runs the gate, and denies the call with the last 30 lines of output if it fails. Draft PRs are exempt, so work in progress still gets CI. Its comment explains the narrowness: a hook that ran the gate on every edit would be switched off within a day, and a disabled hook guards nothing.
+**A pre-PR hook blocks opening a PR on a red tree.** [`onboarding/check-before-pr.sh.template`](../onboarding/check-before-pr.sh.template), adapted from `trend-join`'s `.claude/hooks/check-before-pr.sh`, is a `PreToolUse` hook that fires only on `gh pr create` (or its alias `gh pr new`), runs the gate, and denies the call with the last 30 lines of output if it fails. Draft PRs are exempt, so work in progress still gets CI. Its comment explains the narrowness: a hook that ran the gate on every edit would be switched off within a day, and a disabled hook guards nothing.
 
-**A branch guard.** [`onboarding/guard-main-branch.sh.template`](../onboarding/guard-main-branch.sh.template), adapted from `trend-join`'s `.claude/hooks/guard-main-branch.sh`, denies `git commit` and `git push` while `HEAD` is `main`, and denies `--no-verify` everywhere. It's worth copying wherever branch protection isn't available (for example, a private repository on a free plan).
+**A branch guard.** [`onboarding/guard-main-branch.sh.template`](../onboarding/guard-main-branch.sh.template), adapted from `trend-join`'s `.claude/hooks/guard-main-branch.sh`, denies a commit or push while `HEAD` is `main`, a push that names `main` from any branch (`push origin main`, `HEAD:main`), a command that switches to `main` and then commits, and `--no-verify` / `commit -n`. It guards against honest mistakes. It is not a replacement for branch protection, because it matches command text and a script or alias gets past it. Where branch protection isn't available (for example, a private repository on a free plan), it's the best you have; where it is available, use both.
+
+The handbook's `scripts/test-hook-templates.sh` exercises all three templates against a scratch repository (40 cases, including the bypasses above); run it after changing a template.
+
+Both `PreToolUse` hooks need `jq`. Without it they block every Bash call and say why, rather than silently allowing everything.
 
 ### 5. CI, a separate reviewer, and branch rules
 
-The last layer is the only one that applies to *every* session — including cloud threads, which don't load the repository's deny rules or hooks.
+The last layer is the only one that applies to *every* session. That includes the threads a coordinator session starts for parallel work: those load `CLAUDE.md` (and usually skills) but not the repository's deny rules or hooks. A single cloud session started directly (`claude --cloud`, or claude.ai/code) works from a copy of the repository and does load them, which is why the Stop hook template targets it.
 
 - **CI runs the same `scripts/verify.sh`** on every PR. One command locally and in CI means they can't drift.
 - **A fresh-context reviewer on every PR.** A reviewer that just wrote the code isn't a reviewer. Configure it with a `REVIEW.md` at the repository root (template: [`onboarding/REVIEW.md.template`](../onboarding/REVIEW.md.template)). The [`session-auditor`](../skills/session-auditor/SKILL.md) skill's checks are the natural starting content. The reviewer reports; the author's session fixes; branch rules decide what merges. `trend-join`'s `.claude/agents/spec-reviewer.md` is the worked example of a read-only reviewer agent.
@@ -156,7 +159,8 @@ Handovers ([`session-handover-discipline.md`](../patterns/universal/session-hand
 - `.claude/settings.json` parses (`python3 -m json.tool .claude/settings.json`) and the session shows the deny list in `/permissions`.
 - Ask the agent to run `git clean -n`; it should be refused by the deny rule, not by the classifier.
 - With the sandbox on, ask the agent to run `touch ../hello.txt`; it should fail.
-- Deliberately break one check, ask the agent to finish, and confirm the Stop hook sends it back with the failure in stderr. Revert. This is the deliberate-violation pass for the hook itself.
+- Deliberately break one check, then, in a cloud session (or locally with `ON_STOP_LOCAL=1` set), ask the agent to finish. Confirm the Stop hook sends it back with the failure in stderr. Revert. This is the deliberate-violation pass for the hook itself.
+- With the gate still broken, ask the agent to open a non-draft PR. The pre-PR hook should refuse it.
 - Open a PR that changes `.claude/settings.json`; confirm CODEOWNERS requests review and branch rules block the merge until it's given.
 
 ## Related

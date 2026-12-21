@@ -17,7 +17,7 @@ Workflow:
 5. Spot-check pass A: pick 3 claims from the session's deliverables and verify each is traceable to actual code.
 6. Spot-check pass B: pick 3 file references in the new content and verify those files exist.
 7. Spot-check pass C: if the session adds tests for institutional-memory work (security guards, atomicity, regression spies), perform deliberate-violation verification on one of them: revert the fix, run the test, confirm failure, restore.
-8. Findings classification: critical / medium / lower / observation. Critical and medium block; lower and observation can defer.
+8. Findings classification: BLOCKER / NIT / ACCEPTED (the handbook’s one scale, shared with `skills/session-auditor/SKILL.md` and `REVIEW.md`). BLOCKER blocks; NIT and ACCEPTED can defer.
 
 For each finding, include:
 - Severity

@@ -12,16 +12,17 @@ Keep this file short. Don't describe the code (file tours, function lists, folde
 
 Run `scripts/verify.sh` before declaring any change done. It runs typecheck, build, lint, and tests in that order ([four-step verification gate](https://github.com/rajivjc/engineering-handbook/blob/main/process/four-step-verification-gate.md)). Typecheck is first because vitest transpiles without type-checking and `next build` skips files outside the app's import graph, so tests can drift out of type without either noticing.
 
-Enforced by: the Stop hook (`.claude/hooks/on-stop.sh`), CI on every PR, and the pre-PR hook. You can't edit `scripts/verify.sh` or `.claude/` — those changes go through a human.
+Enforced by: CI on every PR and the pre-PR hook (`.claude/hooks/check-before-pr.sh`), plus the Stop hook (`.claude/hooks/on-stop.sh`) in cloud sessions. Edits to `scripts/verify.sh`, `.claude/settings*.json` and `.claude/hooks/` are denied to the agent and listed in CODEOWNERS, so changes to them go through a human.
 
 ## Facts you can't see in the code
 
 {{TODO: only things that aren't discoverable by reading the repository. Delete this section if there are none. Examples:
 
 - Next.js is pinned to 14 deliberately: {{reason}}. Don't propose an upgrade as part of an unrelated change.
-- Project timezone is {{e.g. Asia/Singapore}}. All date maths in the data layer uses it explicitly.
+- Project timezone is {{e.g. Asia/Singapore}}. All date maths in the data layer uses it explicitly; a bare `new Date()` there is a bug. Enforced by: the timezone convention guard test.
 - The `legacy-billing` service is called indirectly through a webhook; nothing in this repo imports it, but changing `{{endpoint}}` breaks it.
 - Roles, highest privilege first: {{e.g. owner > manager > staff > member}}; {{does a higher role inherit lower roles' permissions?}}.
+- Route groups and what each guards: {{e.g. `app/(staff)` needs the staff role, `app/(member)` an authenticated member, `app/(public)` nothing}}. Each group's `layout.tsx` enforces its guard.
 }}
 
 ## Rules, why they exist, and what enforces them
@@ -34,8 +35,9 @@ Delete any that don't apply to this project. Add one line per project-specific r
 - **Multi-row mutations happen inside one Postgres function** called as a single RPC, so a failure halfway can't leave partial state. Enforced by: atomicity tests using a [proxy on the mutation target](https://github.com/rajivjc/engineering-handbook/blob/main/patterns/test-correctness/proxy-on-mutation-target.md). Why: [atomic state](https://github.com/rajivjc/engineering-handbook/blob/main/principles/atomic-state.md).
 - **RLS clauses coalesce the role function** in every OR-branch, because a bare `get_user_role() = 'x'` evaluates to NULL when there's no role. Enforced by: the RLS guard test. Why: [RLS null-coalescence guard](https://github.com/rajivjc/engineering-handbook/blob/main/patterns/web/rls-null-coalescence-guard.md).
 - **Data-layer and auth files start with `import 'server-only'`**, so service-role code can't be bundled to the client. Enforced by: the convention guard test. Why: [server-only import boundary](https://github.com/rajivjc/engineering-handbook/blob/main/patterns/web/server-only-import-boundary.md).
+- **Naming.** snake_case in the database, SQL and RPC parameters; camelCase in TypeScript. The data layer converts between them, so nothing above it sees snake_case. {{Note any deviations.}} Enforced by: review.
 - **A value shown on more than one surface** (UI, PDF, CSV, API) is computed once in a transformer, so the surfaces can't disagree. Why: [single source of truth](https://github.com/rajivjc/engineering-handbook/blob/main/principles/single-source-of-truth.md).
-- **Module boundaries.** {{TODO: one line per declared module — name, lift-out-able or host-folded, and its boundary test. Or "No modules declared."}} Why: [module boundary discipline](https://github.com/rajivjc/engineering-handbook/blob/main/principles/module-boundary-discipline.md).
+- **Module boundaries.** {{TODO: one line per declared module — name, lift-out-able or host-folded, and its boundary test. Or "No modules declared."}} Upgrading a host-folded module to lift-out-able is its own session, because retrofitting a boundary onto coupled code is the hard part. Why: [module boundary discipline](https://github.com/rajivjc/engineering-handbook/blob/main/principles/module-boundary-discipline.md).
 - **New guard tests get a deliberate-violation pass** — revert the fix, confirm the test fails for the right reason, record it in the commit message — because a guard you've never seen fail is untested. Why: [deliberate-violation verification](https://github.com/rajivjc/engineering-handbook/blob/main/decisions/examples/deliberate-violation-verification.md).
 
 ## What needs a human first

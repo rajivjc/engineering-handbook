@@ -61,16 +61,16 @@ Write these tests early. They’re cheap to add when the codebase is small and e
 
 Do this once the gate exists and before the first feature session. The full reasoning is in [`process/guardrails-over-prompts.md`](../process/guardrails-over-prompts.md); the short version is that a rule that must hold every time needs something other than the agent's memory to enforce it.
 
-- **Deny rules and hooks.** Copy [`claude-settings.template.json`](claude-settings.template.json) to `.claude/settings.json`, and the three hook templates — [`on-stop.sh.template`](on-stop.sh.template), [`check-before-pr.sh.template`](check-before-pr.sh.template), [`guard-main-branch.sh.template`](guard-main-branch.sh.template) — into `.claude/hooks/` without the `.template` suffix. Make the hooks executable. Commit the lot. Add the project's own load-bearing files (acceptance tests, a validator) to the `Edit(...)` deny list. The template denies edits to `scripts/verify.sh` and `.claude/`, so create those before you copy the settings file in, or the agent can't write them.
+- **Deny rules and hooks.** Copy the three hook templates — [`on-stop.sh.template`](on-stop.sh.template), [`check-before-pr.sh.template`](check-before-pr.sh.template), [`guard-main-branch.sh.template`](guard-main-branch.sh.template) — into `.claude/hooks/` without the `.template` suffix, and set each one’s `GATE` or `PROTECTED` line. Then copy [`claude-settings.template.json`](claude-settings.template.json) to `.claude/settings.json`. The two `PreToolUse` hooks need `jq` installed; without it they block every Bash call and say why. Commit the lot. Add the project's own load-bearing files (acceptance tests, a validator) to the `Edit(...)` deny list. The template denies edits to `scripts/verify.sh` and `.claude/`, so create those before you copy the settings file in, or the agent can't write them.
 - **Your own machine.** In `~/.claude/settings.json`: turn on the sandbox (`/sandbox`), deny reads of `~/.ssh/**` and `~/.aws/**`, and remove broad allow rules such as `Bash(*)` (check with `/permissions`).
-- **Test the guardrails once.** Break a check on purpose and ask the agent to finish; the Stop hook should send it back. Ask it to run `git clean -n`; the deny rule should refuse. Revert.
-- **Repository rules.** Add `.github/CODEOWNERS` covering `.github/`, `.claude/`, `scripts/verify.sh`, and acceptance tests. Protect `main`: require a PR, the CI job by name, code-owner review, resolved conversations, and an up-to-date branch, applied to admins too. On a private repository without branch protection, the `guard-main-branch` hook is the fallback.
+- **Test the guardrails once.** Break a check on purpose. Ask the agent to open a non-draft PR; the pre-PR hook should refuse. In a cloud session, or locally with `ON_STOP_LOCAL=1` set, ask it to finish; the Stop hook should send it back (by default it does nothing on a laptop). Ask it to run `git clean -n`; the deny rule should refuse. Revert.
+- **Repository rules.** Add `.github/CODEOWNERS` covering `.github/`, `.claude/`, `scripts/verify.sh`, and acceptance tests. Protect `main`: require a PR, the CI job by name, code-owner review, resolved conversations, and an up-to-date branch, applied to admins too. On a private repository without branch protection, the `guard-main-branch` hook is the best fallback available, but it only catches honest mistakes. It matches command text, so it doesn’t enforce anything against a determined script.
 
 ## Step 7: Set up the review workflow
 
 - Every PR gets a review from a fresh-context agent — one that didn’t write the change. Copy [`REVIEW.md.template`](REVIEW.md.template) to `REVIEW.md` and fill in what failure means in this project and where to look hardest. The [`session-auditor`](../skills/session-auditor/SKILL.md) skill and [`process/audit-pass-checklist.md`](../process/audit-pass-checklist.md) are the source material.
 - The reviewer reports findings on the PR and doesn’t edit the branch; the author’s session applies them. Branch rules decide what merges.
-- Findings classification: Important blocks the merge; Nit and Observation can be deferred or filed as issues.
+- Findings use the handbook’s one scale: BLOCKER stops the merge; NIT and ACCEPTED can be deferred or filed as issues.
 - Scale human review by risk. Docs-only changes need no human once checks pass; ordinary changes get one reviewer; the riskiest paths in CODEOWNERS get two. Write the split down as a table in `CLAUDE.md` (`rajivjc/trend-join` CLAUDE.md §6 is the worked example).
 - Every few weeks, read back through recent merged PRs for findings that keep recurring, and turn each into a test, a guard, or a `REVIEW.md` line.
 
@@ -81,7 +81,7 @@ Do this once the gate exists and before the first feature session. The full reas
 - One commit per session on `main` — squash-merge the PR (see [`process/single-commit-per-session.md`](../process/single-commit-per-session.md)). The session number, the deliverables, and the review findings live in the same git history.
 - Keep sessions small enough to fit on one screen. If the objective doesn’t fit in a paragraph, split.
 - Write the spec prompt as if you were briefing a new contributor. Source material to mine, deliverables, constraints, out-of-scope. The agent doesn’t have your context until you write it down.
-- After the review, if there are Important findings, the author’s session fixes them in a new commit on the same PR. Don’t amend. The review trail is the value.
+- After the review, if there are BLOCKER findings, the author’s session fixes them in a new commit on the same PR. Don’t amend. The review trail is the value.
 
 ## Step 9: Maintain ADRs as you go
 

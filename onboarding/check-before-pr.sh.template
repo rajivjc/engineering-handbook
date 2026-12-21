@@ -3,22 +3,44 @@
 #
 # Adapted from rajivjc/trend-join. See process/guardrails-over-prompts.md, layer 4.
 #
-# Deliberately narrow: it fires only on `gh pr create`, which happens once per
-# change. A hook that ran the full gate on every edit would be switched off within
-# a day, and a disabled hook guards nothing.
+# Deliberately narrow: it fires only on `gh pr create` / `gh pr new`, which happens
+# once per change. A hook that ran the full gate on every edit would be switched off
+# within a day, and a disabled hook guards nothing.
 #
 # Draft PRs are exempt, so work in progress can still get CI.
+#
+# A guard against mistakes, not a security boundary: a command built to dodge a
+# string match will dodge it. CI and branch protection are the real gate.
+#
+# Requires: jq. Without it this hook blocks every Bash call and says why, rather
+# than silently allowing everything.
 set -uo pipefail
 
-GATE="scripts/verify.sh"   # {{TODO: change if your gate lives elsewhere, e.g. "make check"}}
+# The gate, run with `bash -c`, so a multi-word command works.
+GATE="bash scripts/verify.sh"   # {{TODO: or e.g. "make check"}}
 
-cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
-[[ "$cmd" == *"gh pr create"* ]] || exit 0
-[[ "$cmd" == *"--draft"* || "$cmd" == *" -d "* ]] && exit 0
+if ! command -v jq >/dev/null 2>&1; then
+  echo "check-before-pr hook: jq is not installed, so this hook can't read the command. Install jq (see onboarding/new-project-bootstrap.md, Step 6)." >&2
+  exit 2
+fi
+
+cmd=$(jq -r '.tool_input.command // empty') || exit 0
+
+# Collapse whitespace, then drop quoted strings so a title like "fix -d flag"
+# can't be mistaken for a flag.
+flat=$(printf '%s' "$cmd" | tr -s '[:space:]' ' ')
+bare=$(printf '%s' "$flat" | sed -E "s/\"[^\"]*\"//g; s/'[^']*'//g")
+
+[[ "$bare" =~ (^|[[:space:];&|])gh[[:space:]]+pr[[:space:]]+(create|new)([[:space:]]|$) ]] || exit 0
+
+# Draft: -d, --draft or --draft=true as a separate token. --draft=false is not a draft.
+if [[ "$bare" =~ (^|[[:space:]])(-d|--draft|--draft=true)([[:space:]]|$) ]]; then
+  exit 0
+fi
 
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 
-if out=$(bash "$GATE" 2>&1); then
+if out=$(bash -c "$GATE" 2>&1 < /dev/null); then
   exit 0
 fi
 
@@ -26,7 +48,7 @@ jq -n --arg gate "$GATE" --arg tail "$(printf '%s' "$out" | tail -n 30)" '{
   hookSpecificOutput: {
     hookEventName: "PreToolUse",
     permissionDecision: "deny",
-    permissionDecisionReason: ("Blocked: " + $gate + " is red, so this PR would open on a known-failing tree. Fix it, or open the PR as --draft.\n\nLast 30 lines:\n" + $tail)
+    permissionDecisionReason: ("Blocked: `" + $gate + "` is red, so this PR would open on a known-failing tree. Fix it, or open the PR as --draft.\n\nLast 30 lines:\n" + $tail)
   }
 }'
 exit 0

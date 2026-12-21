@@ -52,6 +52,8 @@ This format works equally well for a solo developer (own PR, own merge) and a te
 
 ### Direct-to-main with deliberate squash (alternative)
 
+> **Note (2026-12):** this alternative conflicts with the guardrails in [`process/guardrails-over-prompts.md`](guardrails-over-prompts.md), whose `guard-main-branch` hook and branch protection block commits to `main`. Prefer squash-on-merge. Keep this only for a solo project that deliberately runs without those guardrails.
+
 For solo work where PRs feel like overhead, work on `main` directly with WIP commits, then squash before declaring done:
 
 ```bash

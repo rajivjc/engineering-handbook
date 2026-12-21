@@ -4,12 +4,12 @@ Read by the fresh-context reviewer on every PR. You did not write this change. R
 
 ## What failure means here
 
-Failure in this repository means {{TODO: the worst thing a bug can cause here, in one plain sentence — e.g. "one club's coach sees another club's athletes", "a cycle places a trade the validator should have blocked", "a user is charged twice"}}. Any finding that could lead there is **Important**, however small the diff.
+Failure in this repository means {{TODO: the worst thing a bug can cause here, in one plain sentence — e.g. "one club's coach sees another club's athletes", "a cycle places a trade the validator should have blocked", "a user is charged twice"}}. Any finding that could lead there is a **BLOCKER**, however small the diff.
 
 ## How to report
 
 - Every claim about behaviour needs a file and line as evidence. "This might break X" without a line is not a finding.
-- Classify each finding: **Important** (blocks merge), **Nit** (worth fixing, doesn't block), **Observation** (no action). Report at most five Nits; style and naming are always Nits.
+- Classify each finding on the handbook's one scale (the same as the [`session-auditor`](https://github.com/rajivjc/engineering-handbook/blob/main/skills/session-auditor/SKILL.md) skill): **BLOCKER** (must be fixed before merge), **NIT** (worth fixing, doesn't block), **ACCEPTED** (known, deferred, with a reason). Report at most five NITs; style and naming are always NITs.
 - If a bug is one instance of a pattern, say so and list the other places, so every case gets fixed — not just the one in the diff.
 - Check the PR against its spec or issue: files the spec named vs. files actually changed, and anything changed outside scope.
 - Check that new tests would fail without the change (the deliberate-violation question). A test that passes on the old code proves nothing.

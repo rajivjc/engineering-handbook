@@ -42,7 +42,7 @@ When the agent encounters something the spec didn’t anticipate (a structural i
 
 The execution outputs a single commit (see `single-commit-per-session`) with a clear message and a passing four-step gate.
 
-### Phase 3: Audit (back in chat or notes)
+### Phase 3: Audit (on the PR, by a fresh-context reviewer)
 
 The human (or another agent in audit mode) inspects the diff *against the spec*. The default is now a fresh-context reviewer on the PR, configured by the project's `REVIEW.md`, with CI and branch rules deciding what merges; the human reads the reviewer's findings and the acceptance tests rather than every line. See [`process/guardrails-over-prompts.md`](guardrails-over-prompts.md). The questions:
 
@@ -95,7 +95,7 @@ The pattern: the agent decides *how*; the human (via the spec) decides *what* an
 1. Human writes spec for Session N. Posts to chat. Reviews, edits, finalizes.
 2. Spec handed to the agent (often a different chat or a different tool — Claude Code, etc.).
 3. Agent executes. Asks clarifying questions if needed. Produces a single commit. Posts a session summary back.
-4. Human (in chat) audits the diff. Identifies any findings.
+4. A fresh-context reviewer audits the PR against the spec and `REVIEW.md`; CI runs the gate. The human reads the findings. (A one-off audit in chat is still fine for a deep review.)
 5. If findings are blockers → write fix-up spec → loop. If clean → close session.
 6. Optional: write a handover document (see `patterns/universal/session-handover-discipline.md`) capturing the session’s outcome and what’s next.
 

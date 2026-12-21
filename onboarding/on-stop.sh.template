@@ -9,18 +9,41 @@
 #   anything else — treated as a BROKEN HOOK; the agent stops anyway.
 #   So a failing check must become exit 2, never fall through as 1.
 #
-# Hooks run outside the sandbox, so by default this only acts in cloud
-# sessions. To run it locally too, set ON_STOP_LOCAL=1 in your environment.
+# Hooks run outside the sandbox, so by default this only acts in cloud sessions
+# (CLAUDE_CODE_REMOTE=true). Locally it does nothing unless you opt in with
+# ON_STOP_LOCAL=1 — locally, the pre-PR hook and CI carry the gate instead.
+#
+# Requires: bash. Uses jq if present (to read the session id); works without it.
 
 [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || [ "${ON_STOP_LOCAL:-}" = "1" ] || exit 0
-cd "${CLAUDE_PROJECT_DIR:-.}" || exit 2
 
-GATE="scripts/verify.sh"   # {{TODO: change if your gate lives elsewhere, e.g. "make check"}}
-LOG="${TMPDIR:-/tmp}/on-stop-check.log"
-TRIES="${TMPDIR:-/tmp}/on-stop-check.tries"
+# The gate, run with `bash -c`, so a multi-word command works.
+GATE="bash scripts/verify.sh"   # {{TODO: or e.g. "make check"}}
+
+input=$(cat 2>/dev/null || true)
+
+# Per-session state, so two repos or two sessions never share a retry count or log.
+sid=""
+command -v jq >/dev/null 2>&1 && sid=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
+key=${sid:-$(printf '%s' "${CLAUDE_PROJECT_DIR:-$PWD}" | cksum | cut -d' ' -f1)}
+key=${key//[^A-Za-z0-9_-]/_}
+STATE_DIR="${TMPDIR:-/tmp}/claude-on-stop"
+mkdir -p "$STATE_DIR" 2>/dev/null || STATE_DIR="${TMPDIR:-/tmp}"
+LOG="$STATE_DIR/$key.log"
+TRIES="$STATE_DIR/$key.tries"
+
+say() {  # systemMessage JSON on stdout, with quotes and backslashes made safe
+  local m=${1//\\/\\\\}; m=${m//\"/\'}
+  printf '{"systemMessage": "%s"}\n' "$m"
+}
+
+if ! cd "${CLAUDE_PROJECT_DIR:-.}"; then
+  say "on-stop hook: cannot cd to the project directory; gate not run"
+  exit 0
+fi
 
 # Checks pass, so the agent can stop.
-if bash "$GATE" > "$LOG" 2>&1 < /dev/null; then
+if bash -c "$GATE" > "$LOG" 2>&1 < /dev/null; then
   rm -f "$TRIES"
   exit 0
 fi
@@ -29,7 +52,7 @@ fi
 echo try >> "$TRIES"
 if [ "$(wc -l < "$TRIES")" -gt 3 ]; then
   rm -f "$TRIES"
-  echo "{\"systemMessage\": \"$GATE is still failing after three tries\"}"
+  say "$GATE is still failing after three tries"
   exit 0
 fi
 
