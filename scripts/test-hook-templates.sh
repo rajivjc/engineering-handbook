@@ -72,6 +72,9 @@ ok "VAR=x git commit on main -> deny" "$(dec guard-main-branch 'GIT_AUTHOR_NAME=
 ok "push origin 2>/dev/null on main -> deny" "$(dec guard-main-branch 'git push origin 2>/dev/null')" deny
 ok "push origin > log on main -> deny" "$(dec guard-main-branch 'git push origin > /tmp/log')" deny
 ok "push origin >log 2>&1 on main -> deny" "$(dec guard-main-branch 'git push origin >/tmp/log 2>&1')" deny
+ok "push origin &>/tmp/log on main -> deny" "$(dec guard-main-branch 'git push origin &>/tmp/log')" deny
+ok "push origin &> /tmp/log on main -> deny" "$(dec guard-main-branch 'git push origin &> /tmp/log')" deny
+ok "push origin &>> /tmp/log on main -> deny" "$(dec guard-main-branch 'git push origin &>> /tmp/log')" deny
 ok "(git push) on main -> deny" "$(dec guard-main-branch '(git push)')" deny
 ok "(cd sub && git push) on main -> deny" "$(dec guard-main-branch '(cd sub && git push)')" deny
 ok "here-string then push on main -> deny" "$(dec guard-main-branch $'grep a <<< "main"\ngit push')" deny
@@ -113,6 +116,7 @@ ok "checkout --track origin/main, commit -> deny" "$(dec guard-main-branch 'git 
 ok "switch -t origin/main, commit -> deny" "$(dec guard-main-branch 'git switch -t origin/main && git commit -m x')" deny
 ok "commit message containing <<EOF -> allow" "$(dec guard-main-branch $'git commit -m "see <<EOF"\ngit push origin feat/x')" allow
 ok "push to branch 2>&1 | tail -> allow" "$(dec guard-main-branch 'git push -u origin feat/x 2>&1 | tail -5')" allow
+ok "push branch &> log -> allow" "$(dec guard-main-branch 'git push -u origin feat/x &> /tmp/log')" allow
 ok "push --tags -> allow" "$(dec guard-main-branch 'git push origin --tags')" allow
 
 ok "checkout @{-1} (previous was main), commit -> deny" "$(dec guard-main-branch 'git checkout @{-1} && git commit -m x')" deny

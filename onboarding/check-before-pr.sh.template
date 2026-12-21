@@ -32,7 +32,7 @@ cmd=$(jq -r '.tool_input.command // empty') || exit 0
 # redirections like 2>&1 removed, then split at newlines, ;, &&, || and | so only
 # the `gh pr create` part is read.
 # (Splitting is done in bash, not sed, so it works with macOS's BSD sed too.)
-parts=$(printf '%s\n' "$cmd" | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g" | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&>>?/ /g')
+parts=$(printf '%s\n' "$cmd" | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g" | sed -E 's/[0-9]*[<>]&[0-9-]*//g; s/&(>>?)/ \1/g')
 nl=$'\n'
 parts=${parts//&&/$nl}; parts=${parts//||/$nl}; parts=${parts//;/$nl}; parts=${parts//|/$nl}; parts=${parts//&/$nl}
 
