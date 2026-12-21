@@ -169,4 +169,4 @@ The third test is the load-bearing one. It’s also the hardest — you need to 
 ## Related
 
 - `atomic-state-via-rpc` — the pattern for making the processing itself atomic so partial failure can’t strand the system.
-- `fire-and-forget-side-effects` (Session 2B) — the pattern for external side effects that should not gate webhook processing.
+- `fire-and-forget-side-effects` (not yet written) — the pattern for external side effects that should not gate webhook processing.

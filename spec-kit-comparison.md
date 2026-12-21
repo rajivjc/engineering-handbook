@@ -43,7 +43,7 @@ If you use Spec-Kit for the workflow ergonomics:
 
 - Keep `/speckit.specify`, `/speckit.plan`, `/speckit.tasks`, `/speckit.implement` for the loop.
 - Replace the default `/speckit.constitution` content with the handbook’s principles and the relevant project-specific patterns from `patterns/`.
-- Bring `process/four-step-verification-gate.md` and `process/audit-methodology.md` in as the gate before any commit.
+- Bring `process/four-step-verification-gate.md` and `process/audit-pass-checklist.md` in as the gate before any commit.
 - Use the three case studies as worked examples for what `/speckit.analyze` should be catching.
 - Treat `decisions/` as the seed for your project’s ADR directory.
 

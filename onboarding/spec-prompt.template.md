@@ -53,7 +53,7 @@ This is the session prompt format used across the projects this handbook is extr
 3. `npm run lint` is clean.
 4. `npx vitest run` passes.
 5. {{Project-specific check: e.g., manual test of the new flow in mock mode and real mode.}}
-6. {{Project-specific check: e.g., audit-prompt run against the commit yields no critical findings.}}
+6. {{Project-specific check: e.g., the PR reviewer (or audit-prompt run against the commit) reports no BLOCKER findings.}}
 }}
 
 ## Commit

@@ -121,5 +121,5 @@ A handover is good if a fresh reader (or future-you) can pick up the project fro
 
 ## Related
 
-- `process/spec-execute-audit-loop.md` (Session 2B) — the loop that handovers fit into.
+- `process/spec-execute-audit-loop.md` — the loop that handovers fit into.
 - `decisions/adr-format.md` — for decisions that deserve to be canonized rather than just noted in a handover.

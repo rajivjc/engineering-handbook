@@ -15,7 +15,7 @@ Example shape:
 
 ## Common agent mistakes for this project
 
-{{TODO: List 1–3 things the agent has gotten wrong before. Concrete, named, with the correction.
+{{TODO: List 1–3 things the agent has gotten wrong before *in this project*, and still does with the current model. Concrete, named, with the correction. Remove entries that no longer happen (re-check with `/doctor prompt-audit` when the model changes), and prefer a lint rule or guard test where one can catch it.
 
 Example shape:
 

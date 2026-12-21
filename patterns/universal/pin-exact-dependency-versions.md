@@ -128,4 +128,4 @@ Add to the test suite. CI fails on any prefixed version. The discipline is autom
 ## Related
 
 - `convention-guard-tests` — the general shape this verification is a case of.
-- `process/four-step-verification-gate.md` (Session 2B) — the gate that runs after every dependency update.
+- `process/four-step-verification-gate.md` — the gate that runs after every dependency update.
