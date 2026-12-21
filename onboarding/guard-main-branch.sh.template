@@ -15,6 +15,11 @@
 # `git push && git checkout main` is fine and `git checkout main && git commit`
 # is not.
 #
+# Known limits (it's a mistake guard): `cd` isn't tracked, so the project folder's
+# branch is assumed; `git -C "<quoted path>"` falls back to the project folder's
+# branch; sudo, xargs, exec, timeout, `env -i`, $(…) and backticks aren't
+# unwrapped. Branch protection and CI are the real gate.
+#
 # Requires: jq. Without it this hook blocks every Bash call and says why, rather
 # than silently allowing everything.
 # No `set -u`: macOS ships bash 3.2, where it errors on empty arrays, and a crashed
@@ -52,8 +57,9 @@ while IFS= read -r line || [ -n "$line" ]; do
     [ "$trimmed" = "$delim" ] && delim=""
     continue
   fi
-  if [[ "$line" =~ \<\<-?[[:space:]]*[\'\"]?([A-Za-z_][A-Za-z0-9_]*)[\'\"]? ]]; then
-    delim="${BASH_REMATCH[1]}"
+  # (^|[^<]) so a here-string (<<<) isn't mistaken for a heredoc.
+  if [[ "$line" =~ (^|[^\<])\<\<-?[[:space:]]*[\'\"]?([A-Za-z_][A-Za-z0-9_]*)[\'\"]? ]]; then
+    delim="${BASH_REMATCH[2]}"
   fi
   body="$body$line$nl"
 done <<< "$cmd"
@@ -70,7 +76,17 @@ branch=$(git -C "$project" branch --show-current 2>/dev/null)
 prev=$(git -C "$project" rev-parse --abbrev-ref '@{-1}' 2>/dev/null)
 
 while IFS= read -r part; do
-  read -ra t <<< "$part"
+  read -ra raw <<< "$part"
+  # Drop redirections (2>/dev/null, > file, <in) and an unbalanced trailing ) or } from each word.
+  t=(); skip=0
+  for w in "${raw[@]}"; do
+    if [ $skip = 1 ]; then skip=0; continue; fi
+    if [[ "$w" =~ ^[0-9]*[\<\>]{1,2}$ ]]; then skip=1; continue; fi
+    if [[ "$w" =~ ^[0-9]*[\<\>]{1,2}. ]]; then continue; fi
+    # Only an unbalanced closer: keeps @{-1} and @{u} intact.
+    while { [[ "$w" == *")" ]] && [[ "$w" != *"("* ]]; } || { [[ "$w" == *"}" ]] && [[ "$w" != *"{"* ]]; }; do w="${w%?}"; done
+    [ -n "$w" ] && t+=("$w")
+  done
   # Strip leading ( { ! env command time nohup and VAR=value.
   while [ "${#t[@]}" -gt 0 ]; do
     first="${t[0]}"; stripped="${first#[({!]}"
@@ -122,12 +138,15 @@ while IFS= read -r part; do
 
   case "$sub" in
     checkout|switch)
-      # Only a branch switch moves HEAD: one plain argument, or -b/-c/-B <new>.
-      # `checkout main -- file` or `checkout main file` restores files and doesn't.
+      # Only a branch switch moves HEAD: one plain argument that names a branch,
+      # -b/-c/-B <new>, or --track <remote>/<branch>. `checkout main -- file`,
+      # `checkout main file` and `checkout file` restore files and don't.
       new=""; plain=(); saw_dashdash=0; k=0
       while [ $k -lt ${#args[@]} ]; do
         case "${args[$k]}" in
           -b|-B|-c|-C|--create|--force-create|--orphan) new="${args[$((k+1))]}"; k=$((k+1)) ;;
+          -t|--track) [ -z "$new" ] && new="${args[$((k+1))]#*/}"; k=$((k+1)) ;;
+          --track=*) [ -z "$new" ] && new="${args[$k]#--track=}" && new="${new#*/}" ;;
           --) saw_dashdash=1; break ;;
           -) plain+=("-") ;;
           -*) ;;
@@ -138,11 +157,16 @@ while IFS= read -r part; do
       if [ -n "$new" ]; then
         prev="$branch"; branch="$new"
       elif [ ${#plain[@]} -eq 1 ] && [ $saw_dashdash = 0 ]; then
-        if [ "${plain[0]}" = "-" ]; then
+        x="${plain[0]}"
+        if [ "$x" = "-" ] || [ "$x" = "@{-1}" ]; then
           tmp="$branch"; branch="${prev:-?}"; prev="$tmp"
-        else
-          prev="$branch"; branch="${plain[0]}"
+        elif git -C "$project" rev-parse --verify -q "refs/heads/$x" >/dev/null 2>&1 \
+          || [ -n "$(git -C "$project" for-each-ref --format=x "refs/remotes/*/$x" 2>/dev/null)" ] \
+          || [ "$x" = "$PROTECTED" ]; then
+          # A local branch, a remote branch checkout would create locally, or main itself.
+          prev="$branch"; branch="$x"
         fi
+        # Anything else (a file path, a commit) doesn't move to a named branch.
       fi ;;
     commit)
       for a in "${args[@]}"; do

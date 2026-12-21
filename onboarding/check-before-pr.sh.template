@@ -38,7 +38,17 @@ parts=${parts//&&/$nl}; parts=${parts//||/$nl}; parts=${parts//;/$nl}; parts=${p
 
 needs_gate=0
 while IFS= read -r part; do
-  read -ra t <<< "$part"
+  read -ra raw <<< "$part"
+  # Drop redirections (2>/dev/null, > file) and an unbalanced trailing ) or } from each word.
+  t=(); skip=0
+  for w in "${raw[@]}"; do
+    if [ $skip = 1 ]; then skip=0; continue; fi
+    if [[ "$w" =~ ^[0-9]*[\<\>]{1,2}$ ]]; then skip=1; continue; fi
+    if [[ "$w" =~ ^[0-9]*[\<\>]{1,2}. ]]; then continue; fi
+    # Only an unbalanced closer: keeps @{-1} and @{u} intact.
+    while { [[ "$w" == *")" ]] && [[ "$w" != *"("* ]]; } || { [[ "$w" == *"}" ]] && [[ "$w" != *"{"* ]]; }; do w="${w%?}"; done
+    [ -n "$w" ] && t+=("$w")
+  done
   # Strip leading ( { ! env command time nohup and VAR=value, so `GH_REPO=o/r gh pr create`
   # and `(gh pr create)` are still recognised.
   while [ "${#t[@]}" -gt 0 ]; do

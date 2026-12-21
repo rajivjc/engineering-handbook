@@ -49,6 +49,8 @@ ok "create; branch -d elsewhere -> deny" "$(dec check-before-pr 'gh pr create -t
 ok "(gh pr create) subshell -> deny" "$(dec check-before-pr '(gh pr create -t x)')" deny
 ok "GH_REPO=o/r gh pr create -> deny" "$(dec check-before-pr 'GH_REPO=o/r gh pr create -t x')" deny
 ok "gh pr create 2>&1 -> deny" "$(dec check-before-pr 'gh pr create -t x 2>&1')" deny
+ok "(gh pr create -t x) -> deny" "$(dec check-before-pr '(gh pr create)')" deny
+ok "gh pr create 2>/dev/null -> deny" "$(dec check-before-pr 'gh pr create -t x 2>/dev/null')" deny
 ok "create on second line -> deny" "$(dec check-before-pr $'git push\ngh pr create -t x')" deny
 green; ok "gate green -> allow" "$(dec check-before-pr 'gh pr create -t x')" allow
 sed 's|^GATE=.*|GATE="make check"|' .claude/hooks/check-before-pr.sh > .claude/hooks/cbp-make.sh
@@ -67,6 +69,13 @@ ok "push origin 2>&1 on main -> deny" "$(dec guard-main-branch 'git push origin 
 ok "(git commit) subshell on main -> deny" "$(dec guard-main-branch '(git commit -m x)')" deny
 ok "env FOO=1 git commit on main -> deny" "$(dec guard-main-branch 'env FOO=1 git commit -m x')" deny
 ok "VAR=x git commit on main -> deny" "$(dec guard-main-branch 'GIT_AUTHOR_NAME=x git commit -m x')" deny
+ok "push origin 2>/dev/null on main -> deny" "$(dec guard-main-branch 'git push origin 2>/dev/null')" deny
+ok "push origin > log on main -> deny" "$(dec guard-main-branch 'git push origin > /tmp/log')" deny
+ok "push origin >log 2>&1 on main -> deny" "$(dec guard-main-branch 'git push origin >/tmp/log 2>&1')" deny
+ok "(git push) on main -> deny" "$(dec guard-main-branch '(git push)')" deny
+ok "(cd sub && git push) on main -> deny" "$(dec guard-main-branch '(cd sub && git push)')" deny
+ok "here-string then push on main -> deny" "$(dec guard-main-branch $'grep a <<< "main"\ngit push')" deny
+ok "checkout a file, commit on main -> deny" "$(dec guard-main-branch 'git checkout f.txt && git commit -am x')" deny
 ok "checkout -b then commit, from main -> allow" "$(dec guard-main-branch 'git checkout -b feat/z && git commit -m x')" allow
 git checkout -q -b feat/x
 echo "== guard-main-branch (on feat/x)"
@@ -99,8 +108,14 @@ ok "restore file from main, commit -> allow" "$(dec guard-main-branch 'git check
 ok "checkout main file, commit -> allow" "$(dec guard-main-branch 'git checkout main src/a.ts && git commit -m x')" allow
 ok "checkout main, checkout -, commit -> allow" "$(dec guard-main-branch 'git checkout main && git checkout - && git commit -m x')" allow
 ok "heredoc message mentioning push main -> allow" "$(dec guard-main-branch $'git commit -F - <<EOF\nfix it\ngit push origin main\nEOF')" allow
+ok "checkout a file, commit on branch -> allow" "$(dec guard-main-branch 'git checkout f.txt && git commit -am x')" allow
+ok "checkout --track origin/main, commit -> deny" "$(dec guard-main-branch 'git checkout --track origin/main && git commit -m x')" deny
+ok "switch -t origin/main, commit -> deny" "$(dec guard-main-branch 'git switch -t origin/main && git commit -m x')" deny
+ok "commit message containing <<EOF -> allow" "$(dec guard-main-branch $'git commit -m "see <<EOF"\ngit push origin feat/x')" allow
+ok "push to branch 2>&1 | tail -> allow" "$(dec guard-main-branch 'git push -u origin feat/x 2>&1 | tail -5')" allow
 ok "push --tags -> allow" "$(dec guard-main-branch 'git push origin --tags')" allow
 
+ok "checkout @{-1} (previous was main), commit -> deny" "$(dec guard-main-branch 'git checkout @{-1} && git commit -m x')" deny
 ok "switch - (previous was main), commit -> deny" "$(dec guard-main-branch 'git switch - && git commit -m x')" deny
 mkdir -p "$W/other"; git -C "$W/other" init -q -b main; git -C "$W/other" commit -q --allow-empty -m i
 ok "git -C other-repo-on-main commit -> deny" "$(dec guard-main-branch "git -C $W/other commit -m x")" deny
