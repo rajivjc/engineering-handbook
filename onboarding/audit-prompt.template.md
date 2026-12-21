@@ -1,4 +1,4 @@
-Audit-prompt format. After Claude Code lands a session commit, paste this into a fresh Claude Chat session (or equivalent) with `[N]` replaced by the session number. The structure pushes toward the disciplines documented in the handbook’s `process/audit-methodology.md`.
+Audit-prompt format. After Claude Code lands a session commit, paste this into a fresh Claude Chat session (or equivalent) with `[N]` replaced by the session number. The structure pushes toward the disciplines documented in the handbook’s `process/audit-pass-checklist.md`. For day-to-day work the default is now a fresh-context reviewer on every PR configured by `REVIEW.md` (see `onboarding/REVIEW.md.template`); use this prompt for a deeper one-off audit.
 
 ---
 

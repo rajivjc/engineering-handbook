@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# .claude/hooks/guard-main-branch.sh — PreToolUse/Bash: no commits or pushes on main, no --no-verify.
+#
+# Adapted from rajivjc/trend-join. See process/guardrails-over-prompts.md, layer 4.
+# Most useful where branch protection isn't available (e.g. a private repository
+# on a free GitHub plan); harmless alongside it.
+#
+# Runs on every Bash call, so the non-matching path stays cheap: one string test,
+# no subprocess, exit 0.
+set -uo pipefail
+
+PROTECTED="main"   # {{TODO: your default branch}}
+
+cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
+[[ "$cmd" == *"git commit"* || "$cmd" == *"git push"* ]] || exit 0
+
+deny() {
+  jq -n --arg r "$1" '{
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: $r
+    }
+  }'
+  exit 0
+}
+
+if [[ "$cmd" == *"--no-verify"* ]]; then
+  deny "Blocked: --no-verify skips the pre-commit hooks. If a hook is wrong, fix the hook in its own PR."
+fi
+
+branch=$(git -C "${CLAUDE_PROJECT_DIR:-.}" branch --show-current 2>/dev/null) || exit 0
+if [[ "$branch" == "$PROTECTED" ]]; then
+  deny "Blocked: this writes to $PROTECTED, which is never committed or pushed to directly. Create a branch first."
+fi
+
+exit 0

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# .claude/hooks/check-before-pr.sh — PreToolUse/Bash: the gate must be green before a PR opens.
+#
+# Adapted from rajivjc/trend-join. See process/guardrails-over-prompts.md, layer 4.
+#
+# Deliberately narrow: it fires only on `gh pr create`, which happens once per
+# change. A hook that ran the full gate on every edit would be switched off within
+# a day, and a disabled hook guards nothing.
+#
+# Draft PRs are exempt, so work in progress can still get CI.
+set -uo pipefail
+
+GATE="scripts/verify.sh"   # {{TODO: change if your gate lives elsewhere, e.g. "make check"}}
+
+cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
+[[ "$cmd" == *"gh pr create"* ]] || exit 0
+[[ "$cmd" == *"--draft"* || "$cmd" == *" -d "* ]] && exit 0
+
+cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
+
+if out=$(bash "$GATE" 2>&1); then
+  exit 0
+fi
+
+jq -n --arg gate "$GATE" --arg tail "$(printf '%s' "$out" | tail -n 30)" '{
+  hookSpecificOutput: {
+    hookEventName: "PreToolUse",
+    permissionDecision: "deny",
+    permissionDecisionReason: ("Blocked: " + $gate + " is red, so this PR would open on a known-failing tree. Fix it, or open the PR as --draft.\n\nLast 30 lines:\n" + $tail)
+  }
+}'
+exit 0

@@ -44,7 +44,7 @@ The execution outputs a single commit (see `single-commit-per-session`) with a c
 
 ### Phase 3: Audit (back in chat or notes)
 
-The human (or another agent in audit mode) inspects the diff *against the spec*. The questions:
+The human (or another agent in audit mode) inspects the diff *against the spec*. The default is now a fresh-context reviewer on the PR, configured by the project's `REVIEW.md`, with CI and branch rules deciding what merges; the human reads the reviewer's findings and the acceptance tests rather than every line. See [`process/guardrails-over-prompts.md`](guardrails-over-prompts.md). The questions:
 
 - Does the diff match the spec’s deliverables? (Files specified vs. files actually changed.)
 - Are there changes outside the spec’s scope? (Even small cleanups; flag them.)
@@ -133,6 +133,8 @@ What you can verify periodically:
 - **Loop discipline:** sessions that skipped the audit. Did any of them ship bugs? Calibrate.
 
 ## Related
+
+- `process/guardrails-over-prompts.md` — which layer (hooks, CI, a separate reviewer) carries each phase when sessions run long or unattended.
 
 - `process/session-prompt-template.md` — the structural template for spec documents.
 - `process/audit-pass-checklist.md` — the structural template for audit outputs.

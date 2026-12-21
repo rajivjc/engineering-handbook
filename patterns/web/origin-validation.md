@@ -154,5 +154,5 @@ For a deliberate-violation pass: temporarily remove the `isOriginAllowed` check 
 
 ## Related
 
-- `patterns/llm/rate-limiting-multi-layer.md` (Session 2B) — companion pattern for endpoints that proxy expensive LLM calls.
-- `patterns/llm/error-sanitization.md` (Session 2B) — for endpoints that might leak internal details in error responses.
+- `patterns/llm/rate-limiting-multi-layer.md` — companion pattern for endpoints that proxy expensive LLM calls.
+- `patterns/llm/error-sanitization.md` — for endpoints that might leak internal details in error responses.

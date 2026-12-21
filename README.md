@@ -34,9 +34,10 @@ patterns/          27 codified patterns, each with the bug story.
                      polymorphic authorship, single-elimination bracket with
                      lazy rounds, unimplemented-config error pattern.
 
-process/           (6) The spec → execute → audit loop. Four-step verification
-                   gate. Session prompt template. Single-commit-per-session.
-                   Audit-pass checklist. Migration ordering discipline.
+process/           (7) The spec → execute → audit loop. Four-step verification
+                   gate. Guardrails over prompts (deny rules, hooks, sandbox,
+                   per-PR review). Session prompt template. Single-commit-per-
+                   session. Audit-pass checklist. Migration ordering discipline.
 
 decisions/         ADR format + three worked examples.
 
@@ -51,7 +52,8 @@ case-studies/      Three sanitized incident reports: a critical RLS leak
 skills/            Two Anthropic-style SKILL.md packages for agent loading:
                    session-prompt-author and session-auditor.
 
-onboarding/        Bootstrap a new project from these templates.
+onboarding/        Bootstrap a new project from these templates: CLAUDE.md,
+                   AGENTS.md, REVIEW.md, .claude/settings.json, and hooks.
 ```
 
 ## One pattern in full

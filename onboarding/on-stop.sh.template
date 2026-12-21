@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# .claude/hooks/on-stop.sh — Stop hook: the session isn't done until the gate passes.
+#
+# See process/guardrails-over-prompts.md, layer 4.
+#
+# Exit codes, as Claude Code reads them:
+#   0  checks passed (or skipped) — the agent may stop
+#   2  checks failed — stderr goes back to the agent and it keeps working
+#   anything else — treated as a BROKEN HOOK; the agent stops anyway.
+#   So a failing check must become exit 2, never fall through as 1.
+#
+# Hooks run outside the sandbox, so by default this only acts in cloud
+# sessions. To run it locally too, set ON_STOP_LOCAL=1 in your environment.
+
+[ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || [ "${ON_STOP_LOCAL:-}" = "1" ] || exit 0
+cd "${CLAUDE_PROJECT_DIR:-.}" || exit 2
+
+GATE="scripts/verify.sh"   # {{TODO: change if your gate lives elsewhere, e.g. "make check"}}
+LOG="${TMPDIR:-/tmp}/on-stop-check.log"
+TRIES="${TMPDIR:-/tmp}/on-stop-check.tries"
+
+# Checks pass, so the agent can stop.
+if bash "$GATE" > "$LOG" 2>&1 < /dev/null; then
+  rm -f "$TRIES"
+  exit 0
+fi
+
+# Still failing after three tries: let the agent stop, but say so loudly.
+echo try >> "$TRIES"
+if [ "$(wc -l < "$TRIES")" -gt 3 ]; then
+  rm -f "$TRIES"
+  echo "{\"systemMessage\": \"$GATE is still failing after three tries\"}"
+  exit 0
+fi
+
+# Show the agent what failed and send it back.
+echo "$GATE failed:" >&2
+tail -n 80 "$LOG" | tail -c 8000 >&2
+echo "If a check is wrong or you can't reach something, don't work around it. Say what's blocking you." >&2
+# Keep this stdout line: an empty stdout with "no such file" on stderr makes
+# Claude Code think the hook script itself is missing.
+echo "Checks failed"
+exit 2

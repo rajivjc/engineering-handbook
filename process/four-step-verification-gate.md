@@ -68,6 +68,16 @@ The full gate runs:
 
 Faster checks during development are fine — `npx vitest <file>` for the test you’re working on, `tsc --noEmit` for the file you just edited. The discipline is that “done” means the *full* gate has passed, not that “the test I wrote passes.”
 
+## Enforcing it, not just asking for it
+
+“Every session ends with running this script” is an instruction, and an agent can skip an instruction — run part of the gate, run it before its last edit, or lose the instruction when its context is compacted. Three mechanical checks close that gap; all three call the same `scripts/verify.sh`, so they can't drift apart:
+
+- **A Stop hook** runs the gate when the agent tries to finish. Exit `0` lets it stop; exit `2` sends the failure back and it keeps working. Any other exit code is read as a broken hook and the agent stops anyway, so a failing check must become exit `2`. Template: [`onboarding/on-stop.sh.template`](../onboarding/on-stop.sh.template).
+- **A pre-PR hook** refuses `gh pr create` while the gate is red. Template: [`onboarding/check-before-pr.sh.template`](../onboarding/check-before-pr.sh.template).
+- **CI** runs it on every PR, and branch protection requires that job by name.
+
+Deny edits to `scripts/verify.sh` in `.claude/settings.json`, so the agent can't make the gate pass by changing the gate. See [`process/guardrails-over-prompts.md`](guardrails-over-prompts.md).
+
 ## Anti-patterns
 
 **Running checks separately and forgetting one.** “I ran the tests; the lint will pass; let me push.” Lint catches something. Push fails. Time wasted. The gate as a single command prevents this.
@@ -102,6 +112,8 @@ What you can verify periodically:
 3. **Audit CI parity.** The gate locally and the gate in CI should produce the same result on the same commit. If they diverge, one is wrong.
 
 ## Related
+
+- `process/guardrails-over-prompts.md` — how the gate is enforced by hooks, CI, and deny rules rather than by the prompt.
 
 - `process/spec-execute-audit-loop.md` — the gate is the “verification” of “execute”; the spec defines what’s expected, the gate confirms it works.
 - `process/audit-pass-checklist.md` — the audit checks the substance; the gate checks the mechanics.
