@@ -14,7 +14,9 @@
 #
 # Requires: jq. Without it this hook blocks every Bash call and says why, rather
 # than silently allowing everything.
-set -uo pipefail
+# No `set -u`: macOS ships bash 3.2, where it errors on empty arrays, and a crashed
+# PreToolUse hook lets the command through.
+set -o pipefail
 
 # The gate, run with `bash -c`, so a multi-word command works.
 GATE="bash scripts/verify.sh"   # {{TODO: or e.g. "make check"}}
@@ -26,17 +28,27 @@ fi
 
 cmd=$(jq -r '.tool_input.command // empty') || exit 0
 
-# Collapse whitespace, then drop quoted strings so a title like "fix -d flag"
-# can't be mistaken for a flag.
-flat=$(printf '%s' "$cmd" | tr -s '[:space:]' ' ')
-bare=$(printf '%s' "$flat" | sed -E "s/\"[^\"]*\"//g; s/'[^']*'//g")
+# Quoted strings -> Q (so a title like "fix -d flag" can't look like a flag), then
+# split at newlines, ;, &&, || and | so only the `gh pr create` part is read.
+# (Splitting is done in bash, not sed, so it works with macOS's BSD sed too.)
+parts=$(printf '%s\n' "$cmd" | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g")
+nl=$'\n'
+parts=${parts//&&/$nl}; parts=${parts//||/$nl}; parts=${parts//;/$nl}; parts=${parts//|/$nl}; parts=${parts//&/$nl}
 
-[[ "$bare" =~ (^|[[:space:];&|])gh[[:space:]]+pr[[:space:]]+(create|new)([[:space:]]|$) ]] || exit 0
+needs_gate=0
+while IFS= read -r part; do
+  read -ra t <<< "$part"
+  [ "${#t[@]}" -ge 3 ] && [ "${t[0]}" = "gh" ] && [ "${t[1]}" = "pr" ] || continue
+  [ "${t[2]}" = "create" ] || [ "${t[2]}" = "new" ] || continue
+  draft=0
+  for a in "${t[@]:3}"; do
+    # Draft: -d, --draft or --draft=true. --draft=false is not a draft.
+    case "$a" in -d|--draft|--draft=true) draft=1 ;; esac
+  done
+  [ $draft = 1 ] || needs_gate=1
+done <<< "$parts"
 
-# Draft: -d, --draft or --draft=true as a separate token. --draft=false is not a draft.
-if [[ "$bare" =~ (^|[[:space:]])(-d|--draft|--draft=true)([[:space:]]|$) ]]; then
-  exit 0
-fi
+[ $needs_gate = 1 ] || exit 0
 
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 

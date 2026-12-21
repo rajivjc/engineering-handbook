@@ -4,14 +4,20 @@
 # Adapted from rajivjc/trend-join. See process/guardrails-over-prompts.md, layer 4.
 #
 # A guard against honest mistakes, not a replacement for branch protection: it
-# matches command text, so a determined command (a script, an alias, `sh -c`)
-# can get past it. Where branch protection is available, turn it on as well.
+# reads command text, so a determined command (a script, an alias, `sh -c`) can
+# get past it. Where branch protection is available, turn it on as well.
+#
+# How it reads a command: quoted strings become a placeholder, comments are
+# dropped, and the command is split at newlines, ;, &&, || and |. Each part is
+# checked in order while tracking which branch a `git checkout`/`git switch`
+# would leave you on — so `git push && git checkout main` is fine, and
+# `git checkout main && git commit` is not.
 #
 # Requires: jq. Without it this hook blocks every Bash call and says why, rather
 # than silently allowing everything.
-#
-# Runs on every Bash call, so the non-matching path stays cheap.
-set -uo pipefail
+# No `set -u`: macOS ships bash 3.2, where it errors on empty arrays, and a crashed
+# PreToolUse hook lets the command through.
+set -o pipefail
 
 PROTECTED="main"   # {{TODO: your default branch}}
 
@@ -21,11 +27,9 @@ if ! command -v jq >/dev/null 2>&1; then
 fi
 
 cmd=$(jq -r '.tool_input.command // empty') || exit 0
-flat=$(printf '%s' "$cmd" | tr -s '[:space:]' ' ')
-bare=$(printf '%s' "$flat" | sed -E "s/\"[^\"]*\"//g; s/'[^']*'//g")
 
-# Cheap exit for anything that isn't a git commit or push (allowing `git -C dir`).
-[[ "$bare" =~ git([[:space:]]+-[Cc][[:space:]]+[^[:space:]]+)*[[:space:]]+(commit|push)([[:space:]]|$) ]] || exit 0
+# Cheap exit: nothing that mentions a git commit or push.
+[[ "$cmd" == *commit* || "$cmd" == *push* ]] || exit 0
 
 deny() {
   jq -n --arg r "$1" '{
@@ -38,25 +42,73 @@ deny() {
   exit 0
 }
 
-# --no-verify, or its short form -n on a commit.
-if [[ "$bare" =~ (^|[[:space:]])--no-verify([[:space:]]|=|$) ]] \
-   || [[ "$bare" =~ commit([[:space:]]+[^;&|]*)?[[:space:]]-[A-Za-z]*n[A-Za-z]*([[:space:]]|$) ]]; then
-  deny "Blocked: --no-verify (or commit -n) skips the pre-commit hooks. If a hook is wrong, fix the hook in its own PR."
-fi
+# Quoted strings -> Q, then split into one part per line.
+# (Splitting is done in bash, not sed, so it works with macOS's BSD sed too.)
+parts=$(printf '%s\n' "$cmd" | sed -E "s/\"([^\"\\\\]|\\\\.)*\"/Q/g; s/'[^']*'/Q/g" | sed -E 's/(^|[[:space:]])#.*$//')
+nl=$'\n'
+parts=${parts//&&/$nl}; parts=${parts//||/$nl}; parts=${parts//;/$nl}; parts=${parts//|/$nl}; parts=${parts//&/$nl}
 
-# A push that names the protected branch, from any branch: `push origin main`, `HEAD:main`, `+main`.
-if [[ "$bare" =~ push([[:space:]]+[^;&|]*)?[[:space:]:+]$PROTECTED([[:space:]]|$|[;&|]) ]]; then
-  deny "Blocked: this pushes to $PROTECTED, which is never pushed to directly. Push your branch and open a PR."
-fi
+branch=$(git -C "${CLAUDE_PROJECT_DIR:-.}" branch --show-current 2>/dev/null || true)
 
-# A command that switches to the protected branch before committing or pushing.
-if [[ "$bare" =~ (checkout|switch)[[:space:]]+$PROTECTED([[:space:]]|$|[;&|]) ]]; then
-  deny "Blocked: this switches to $PROTECTED and then commits or pushes. Work on a branch."
-fi
+while IFS= read -r part; do
+  read -ra t <<< "$part"
+  [ "${#t[@]}" -gt 0 ] && [ "${t[0]}" = "git" ] || continue
 
-branch=$(git -C "${CLAUDE_PROJECT_DIR:-.}" branch --show-current 2>/dev/null) || exit 0
-if [[ "$branch" == "$PROTECTED" ]]; then
-  deny "Blocked: HEAD is $PROTECTED, which is never committed or pushed to directly. Create a branch first: git checkout -b <type>/<slug>."
-fi
+  # Skip git's global options; refuse the one that disables hooks.
+  i=1
+  while [ $i -lt ${#t[@]} ]; do
+    case "${t[$i]}" in
+      -C|-c|--git-dir|--work-tree|--namespace)
+        if [ "${t[$i]}" = "-c" ] && [[ "${t[$((i+1))]:-}" == core.hooksPath=* || "${t[$((i+1))]:-}" == core.hookspath=* ]]; then
+          deny "Blocked: -c core.hooksPath skips the git hooks, like --no-verify. If a hook is wrong, fix the hook in its own PR."
+        fi
+        i=$((i+2)) ;;
+      -*) i=$((i+1)) ;;
+      *) break ;;
+    esac
+  done
+  sub="${t[$i]:-}"; args=("${t[@]:$((i+1))}")
+
+  case "$sub" in
+    checkout|switch)
+      # Track where this command leaves HEAD: the last non-flag argument, or the -b/-c/-B target.
+      new=""
+      for ((k=0; k<${#args[@]}; k++)); do
+        case "${args[$k]}" in
+          -b|-B|-c|-C|--create|--force-create|--orphan) new="${args[$((k+1))]:-}"; k=$((k+1)) ;;
+          --) break ;;
+          -*) ;;
+          *) [ -z "$new" ] && new="${args[$k]}" ;;
+        esac
+      done
+      [ -n "$new" ] && branch="$new" ;;
+    commit)
+      for a in "${args[@]}"; do
+        if [ "$a" = "--no-verify" ] || [[ "$a" =~ ^-[A-Za-z]*n[A-Za-z]*$ ]]; then
+          deny "Blocked: --no-verify (or commit -n) skips the pre-commit hooks. If a hook is wrong, fix the hook in its own PR."
+        fi
+      done
+      if [ "$branch" = "$PROTECTED" ]; then
+        deny "Blocked: this commits on $PROTECTED, which is never committed to directly. Create a branch first: git checkout -b <type>/<slug>."
+      fi ;;
+    push)
+      refspec=0
+      for a in "${args[@]}"; do
+        [ "$a" = "--no-verify" ] && deny "Blocked: --no-verify skips the pre-push hooks. If a hook is wrong, fix the hook in its own PR."
+        case "$a" in
+          -*) ;;
+          *) refspec=$((refspec+1))
+             dst="${a##*:}"; dst="${dst#+}"; dst="${dst#refs/heads/}"
+             if [ "$dst" = "$PROTECTED" ]; then
+               deny "Blocked: this pushes to $PROTECTED, which is never pushed to directly. Push your branch and open a PR."
+             fi ;;
+        esac
+      done
+      # A bare `git push` (or `git push origin`) pushes the current branch.
+      if [ $refspec -le 1 ] && [ "$branch" = "$PROTECTED" ]; then
+        deny "Blocked: this pushes $PROTECTED, which is never pushed to directly. Push your branch and open a PR."
+      fi ;;
+  esac
+done <<< "$parts"
 
 exit 0

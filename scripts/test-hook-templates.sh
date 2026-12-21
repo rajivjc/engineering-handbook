@@ -3,7 +3,8 @@
 # Needs bash, git, jq. Builds a scratch repo (path with a space) under a temp dir.
 H="$(cd "${1:-.}" && pwd)/onboarding"; pass=0; fail=0
 ok(){ if [ "$2" = "$3" ]; then pass=$((pass+1)); printf 'PASS  %s\n' "$1"; else fail=$((fail+1)); printf 'FAIL  %s (got %s, want %s)\n' "$1" "$2" "$3"; fi; }
-R=$(mktemp -d)/"repo with space"; mkdir -p "$R"; cd "$R" || exit 1
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+R="$W/repo with space"; mkdir -p "$R"; cd "$R" || exit 1
 git init -q -b main; git commit -q --allow-empty -m init
 mkdir -p scripts .claude/hooks; for h in on-stop check-before-pr guard-main-branch; do cp "$H/$h.sh.template" ".claude/hooks/$h.sh"; done
 export CLAUDE_PROJECT_DIR="$R" TMPDIR="$R/.tmp"; mkdir -p "$TMPDIR"
@@ -18,18 +19,20 @@ ok "local, not opted in, red -> skipped" "$(j x | CLAUDE_CODE_REMOTE= bash .clau
 ok "local, ON_STOP_LOCAL=1, red -> 2" "$(j x | ON_STOP_LOCAL=1 bash .claude/hooks/on-stop.sh >/dev/null 2>&1; echo $?)" 2
 rm -rf "$TMPDIR"/claude-on-stop
 for i in 1 2 3; do ok "cloud red try $i -> 2" "$(j x A | CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh >/dev/null 2>&1; echo $?)" 2; done
-ok "cloud red try 4 -> 0 (cap)" "$(j x A | CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh 2>/dev/null | jq -r .systemMessage | grep -c 'three tries')" 1
+out=$(j x A | CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh 2>/dev/null); rc=$?
+ok "cloud red try 4 -> exit 0 (cap)" "$rc" 0
+ok "cloud red try 4 -> says three tries" "$(echo "$out" | jq -r .systemMessage | grep -c 'three tries')" 1
 for i in 1 2; do j x B | CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh >/dev/null 2>&1; done
 ok "session C unaffected by B's 2 failures -> 2" "$(j x C | CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh >/dev/null 2>&1; echo $?)" 2
 ok "stderr carries the failure" "$(j x D | CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh 2>&1 >/dev/null | grep -c 'test X failed')" 1
 green; ok "cloud green -> 0" "$(j x E | CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh >/dev/null 2>&1; echo $?)" 0
-ok "no stdin, TMPDIR unset -> runs" "$(env -u TMPDIR CLAUDE_CODE_REMOTE=true bash .claude/hooks/on-stop.sh </dev/null >/dev/null 2>&1; echo $?)" 0
+red; ok "no stdin, TMPDIR unset, red -> 2" "$(env -u TMPDIR CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR="$R" bash .claude/hooks/on-stop.sh </dev/null >/dev/null 2>&1; echo $?)" 2; green
 ok "bad project dir -> 0 with message" "$(j x | CLAUDE_CODE_REMOTE=true CLAUDE_PROJECT_DIR=/nope bash .claude/hooks/on-stop.sh 2>/dev/null | jq -r .systemMessage | grep -c 'cannot cd')" 1
-printf 'check:\n\ttrue\n' > Makefile; sed 's|^GATE=.*|GATE="make check"|' .claude/hooks/on-stop.sh > /tmp/os-make.sh
-ok "GATE=\"make check\" passes" "$(j x F | CLAUDE_CODE_REMOTE=true bash /tmp/os-make.sh >/dev/null 2>&1; echo $?)" 0
-sed 's|^GATE=.*|GATE="bash scripts/\\"verify\\".sh"|' .claude/hooks/on-stop.sh > /tmp/os-q.sh; red
-for i in 1 2 3; do j x G | CLAUDE_CODE_REMOTE=true bash /tmp/os-q.sh >/dev/null 2>&1; done
-ok "GATE with quotes -> valid JSON" "$(j x G | CLAUDE_CODE_REMOTE=true bash /tmp/os-q.sh 2>/dev/null | jq -e . >/dev/null && echo valid)" valid
+printf 'check:\n\ttrue\n' > Makefile; sed 's|^GATE=.*|GATE="make check"|' .claude/hooks/on-stop.sh > "$W/os-make.sh"
+ok "GATE=\"make check\" passes" "$(j x F | CLAUDE_CODE_REMOTE=true bash "$W/os-make.sh" >/dev/null 2>&1; echo $?)" 0
+sed 's|^GATE=.*|GATE="bash scripts/\\"verify\\".sh"|' .claude/hooks/on-stop.sh > "$W/os-q.sh"; red
+for i in 1 2 3; do j x G | CLAUDE_CODE_REMOTE=true bash "$W/os-q.sh" >/dev/null 2>&1; done
+ok "GATE with quotes -> valid JSON" "$(j x G | CLAUDE_CODE_REMOTE=true bash "$W/os-q.sh" 2>/dev/null | jq -e . >/dev/null && echo valid)" valid
 
 echo "== check-before-pr (gate red)"
 red
@@ -42,6 +45,8 @@ ok "trailing -d -> allow" "$(dec check-before-pr 'gh pr create -t x -d')" allow
 ok "--draft -> allow" "$(dec check-before-pr 'gh pr create --draft -t x')" allow
 ok "after && -> deny" "$(dec check-before-pr 'git push && gh pr create -t x')" deny
 ok "unrelated -> allow" "$(dec check-before-pr 'ls -la')" allow
+ok "create; branch -d elsewhere -> deny" "$(dec check-before-pr 'gh pr create -t x; git branch -d old')" deny
+ok "create on second line -> deny" "$(dec check-before-pr $'git push\ngh pr create -t x')" deny
 green; ok "gate green -> allow" "$(dec check-before-pr 'gh pr create -t x')" allow
 sed 's|^GATE=.*|GATE="make check"|' .claude/hooks/check-before-pr.sh > .claude/hooks/cbp-make.sh
 ok "GATE=\"make check\" green -> allow" "$(dec cbp-make 'gh pr create -t x')" allow
@@ -50,6 +55,10 @@ echo "== guard-main-branch (on main)"
 ok "commit on main -> deny" "$(dec guard-main-branch 'git commit -m x')" deny
 ok "git -C . commit on main -> deny" "$(dec guard-main-branch 'git -C . commit -m x')" deny
 ok "--no-verify -> deny" "$(dec guard-main-branch 'git push --no-verify')" deny
+ok "git -C quoted path commit on main -> deny" "$(dec guard-main-branch 'git -C "/some/path" commit -m x')" deny
+ok "git --no-pager commit on main -> deny" "$(dec guard-main-branch 'git --no-pager commit -m x')" deny
+ok "bare git push on main -> deny" "$(dec guard-main-branch 'git push')" deny
+ok "checkout -b then commit, from main -> allow" "$(dec guard-main-branch 'git checkout -b feat/z && git commit -m x')" allow
 git checkout -q -b feat/x
 echo "== guard-main-branch (on feat/x)"
 ok "commit -n -> deny" "$(dec guard-main-branch 'git commit -n -m x')" deny
@@ -63,10 +72,20 @@ ok "push origin feat/main-fix -> allow" "$(dec guard-main-branch 'git push origi
 ok "push -u origin feat/x -> allow" "$(dec guard-main-branch 'git push -u origin feat/x')" allow
 ok "git commit-tree -> allow" "$(dec guard-main-branch 'git commit-tree abc -m x')" allow
 ok "unrelated -> allow" "$(dec guard-main-branch 'npm test')" allow
+ok "push HEAD:refs/heads/main -> deny" "$(dec guard-main-branch 'git push origin HEAD:refs/heads/main')" deny
+ok "push feat/x:refs/heads/main -> deny" "$(dec guard-main-branch 'git push origin feat/x:refs/heads/main')" deny
+ok "push +main -> deny" "$(dec guard-main-branch 'git push origin +main')" deny
+ok "-c core.hooksPath commit -> deny" "$(dec guard-main-branch 'git -c core.hooksPath=/dev/null commit -m x')" deny
+ok "push branch && checkout main -> allow" "$(dec guard-main-branch 'git push -u origin feat/x && git checkout main')" allow
+ok "checkout main, pull, new branch, commit -> allow" "$(dec guard-main-branch 'git checkout main && git pull && git checkout -b feat/y && git commit -m x')" allow
+ok "push branch # then main (comment) -> allow" "$(dec guard-main-branch 'git push origin feat/x # then main')" allow
+ok "commit, newline, git log -n 5 -> allow" "$(dec guard-main-branch $'git commit -m x\ngit log -n 5')" allow
+ok "switch main then push -> deny" "$(dec guard-main-branch 'git switch main && git push')" deny
+ok "push --tags -> allow" "$(dec guard-main-branch 'git push origin --tags')" allow
 
 echo "== jq missing"
-mkdir -p /tmp/nojq; for b in bash git cat sed tr; do ln -sf "$(command -v $b)" /tmp/nojq/$b; done
-ok "guard without jq -> blocks loudly" "$(echo '{}' | PATH=/tmp/nojq bash .claude/hooks/guard-main-branch.sh >/dev/null 2>&1; echo $?)" 2
-ok "pre-PR without jq -> blocks loudly" "$(echo '{}' | PATH=/tmp/nojq bash .claude/hooks/check-before-pr.sh >/dev/null 2>&1; echo $?)" 2
+mkdir -p "$W/nojq"; for b in bash git cat sed tr; do ln -sf "$(command -v $b)" "$W/nojq/$b"; done
+ok "guard without jq -> blocks loudly" "$(echo '{}' | PATH="$W/nojq" bash .claude/hooks/guard-main-branch.sh >/dev/null 2>&1; echo $?)" 2
+ok "pre-PR without jq -> blocks loudly" "$(echo '{}' | PATH="$W/nojq" bash .claude/hooks/check-before-pr.sh >/dev/null 2>&1; echo $?)" 2
 
 echo; echo "RESULT: $pass passed, $fail failed"; [ $fail = 0 ]

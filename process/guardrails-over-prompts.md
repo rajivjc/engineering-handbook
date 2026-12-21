@@ -108,7 +108,7 @@ Hooks run outside the sandbox and time out after ten minutes. So the Stop hook t
 
 **A branch guard.** [`onboarding/guard-main-branch.sh.template`](../onboarding/guard-main-branch.sh.template), adapted from `trend-join`'s `.claude/hooks/guard-main-branch.sh`, denies a commit or push while `HEAD` is `main`, a push that names `main` from any branch (`push origin main`, `HEAD:main`), a command that switches to `main` and then commits, and `--no-verify` / `commit -n`. It guards against honest mistakes. It is not a replacement for branch protection, because it matches command text and a script or alias gets past it. Where branch protection isn't available (for example, a private repository on a free plan), it's the best you have; where it is available, use both.
 
-The handbook's `scripts/test-hook-templates.sh` exercises all three templates against a scratch repository (40 cases, including the bypasses above); run it after changing a template.
+The handbook's `scripts/test-hook-templates.sh` exercises all three templates against a scratch repository (57 cases, including the bypasses and false positives found in review); run it after changing a template.
 
 Both `PreToolUse` hooks need `jq`. Without it they block every Bash call and say why, rather than silently allowing everything.
 
