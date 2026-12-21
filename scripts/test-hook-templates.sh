@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression tests for the onboarding hook templates. Usage: bash scripts/test-hook-templates.sh .
 # Needs bash, git, jq. Builds a scratch repo (path with a space) under a temp dir.
-H="$1/onboarding"; pass=0; fail=0
+H="$(cd "${1:-.}" && pwd)/onboarding"; pass=0; fail=0
 ok(){ if [ "$2" = "$3" ]; then pass=$((pass+1)); printf 'PASS  %s\n' "$1"; else fail=$((fail+1)); printf 'FAIL  %s (got %s, want %s)\n' "$1" "$2" "$3"; fi; }
 R=$(mktemp -d)/"repo with space"; mkdir -p "$R"; cd "$R" || exit 1
 git init -q -b main; git commit -q --allow-empty -m init
