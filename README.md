@@ -1,118 +1,155 @@
 # Engineering Handbook
 
-Opinionated software engineering practices, written down so they don't get re-derived every project. Each pattern is paired with a concrete failure mode that motivated it. The credibility comes from evidence, not from the opinions being clever — most of these aren't. The value is in the assembly, the discipline, and the bug stories.
+**How to let an AI coding agent do the typing without letting quality slip.**
 
-Extracted from real production projects: a club management platform shipped to a Singapore venue ([Tigress](https://github.com/rajivjc/Tigress) — 1173 tests, ~54k LOC, 27+ structured AI-coding sessions), an LLM-proxy app ([DeFlatter](https://github.com/rajivjc/deflatter)), a running club coordinator ([Kita](https://github.com/rajivjc/kita)), and a negotiation simulator ([TableStakes](https://github.com/rajivjc/tablestakes)). Patterns that show up in two or more of these are universal; patterns specific to one domain are taxonomized accordingly.
+AI agents write code quickly. They also say "done" when it isn't, write tests that can't fail, and occasionally delete things you wanted to keep. This handbook is a set of working habits, checks, and copy-paste templates that catch those problems. Almost every pattern comes with the kind of bug that makes it necessary.
 
-## Who this is for
+It's for solo developers and small teams who build software with agents such as Claude Code, Cursor, Copilot, or Aider.
 
-Solo developers and small teams who ship code via AI coding agents (Claude Code, Cursor, Copilot, Aider, etc.) and want to keep engineering discipline as the agent does the typing. The patterns here are what survives audits, not what sounds clever in a blog post.
+## The idea in one picture
 
-If you're building software with an AI coding agent and notice your tests passing whether the bug is fixed or not, your "best practices" docs going stale within a month, or your audit findings repeating across sessions — this is for you.
+Every piece of work goes through the same loop. You decide *what* to build, the agent decides *how*, and something other than the agent decides whether it's finished.
 
-## What's here, in 30 seconds
+```mermaid
+flowchart TD
+    A["<b>1. Spec</b><br/>You write down what to build,<br/>what's off limits, and what done means"]
+    B["<b>2. Execute</b><br/>The agent writes the code"]
+    C{"<b>Gate</b><br/>Do types, build, lint<br/>and tests all pass?"}
+    D["<b>3. Audit</b><br/>A fresh reviewer that didn't write<br/>the code checks it against the spec"]
+    E{"Anything that<br/>must be fixed?"}
+    F(["Merge"])
 
-```
-principles/        Five non-negotiables: defense-in-depth authorization,
-                   mock-real parity, module boundary discipline, atomic
-                   state, single source of truth.
-
-patterns/          27 codified patterns, each with the bug story.
-  universal/         (7) Apply to most projects: mock parity, transformer,
-                     module boundary tests, version pinning, convention
-                     guards, session handover, pure-function test isolation.
-  test-correctness/  (4) Meta-patterns about tests: deliberate-violation
-                     verification, N+1 spy guards, role-write matrix,
-                     proxy-on-mutation-target.
-  web/               (6) Next.js + Supabase / Postgres shape: server-only
-                     import boundary, origin validation, Stripe idempotency,
-                     RLS null-coalescence guard, atomic RPCs, dynamic config.
-  llm/               (6) LLM-proxy applications: multi-layer rate limiting,
-                     error sanitization, prompt-injection detection, input
-                     wrapping, request-size limit, PII redaction.
-  domain/            (4) Specific feature shapes: ledger with atomic refund,
-                     polymorphic authorship, single-elimination bracket with
-                     lazy rounds, unimplemented-config error pattern.
-
-process/           (7) The spec → execute → audit loop. Four-step verification
-                   gate. Guardrails over prompts (deny rules, hooks, sandbox,
-                   per-PR review). Session prompt template. Single-commit-per-
-                   session. Audit-pass checklist. Migration ordering discipline.
-
-decisions/         ADR format + three worked examples.
-
-security/          OWASP Top 10 for LLM Apps walkthrough.
-                   STRIDE-based threat model template.
-
-case-studies/      Three sanitized incident reports: a critical RLS leak
-                   hidden behind a NULL, an N+1 caught by a spy test
-                   before users did, and a double-spend race in a
-                   check-then-mutate server action.
-
-skills/            Two Anthropic-style SKILL.md packages for agent loading:
-                   session-prompt-author and session-auditor.
-
-onboarding/        Bootstrap a new project from these templates: CLAUDE.md,
-                   AGENTS.md, REVIEW.md, .claude/settings.json, and hooks.
+    A --> B --> C
+    C -- "No" --> B
+    C -- "Yes" --> D --> E
+    E -- "Yes" --> B
+    E -- "No" --> F
 ```
 
-## One pattern in full
+More detail: [the spec → execute → audit loop](process/spec-execute-audit-loop.md) and [the four-step gate](process/four-step-verification-gate.md).
 
-To show what "with the bug story" looks like, here's the load-bearing one — the meta-pattern this whole handbook is built on:
+## Guardrails: don't just ask, enforce
 
-### Deliberate-violation verification
+Writing "never do X" in a prompt is a request. The agent usually follows it, but not always. So any rule that must hold *every* time is backed by something that runs whether or not the agent remembers it.
 
-**Problem.** A test that's supposed to catch a class of bug only earns trust if you can show it actually fails when the bug is reintroduced. A test that "always passes" is functionally untested. This is true of every guard, every regression spy, every security check.
+There are five layers, cheapest first. Each one catches what the layer before it misses.
 
-**The discipline.** For any institutional-memory work — security guards, atomicity tests, regression spies — the audit step **must** include a deliberate-violation pass:
+```mermaid
+flowchart TD
+    S(["Agent starts work"])
+    L1["<b>1. Explain</b><br/>A short CLAUDE.md: the rules and why they exist"]
+    L2["<b>2. Forbid</b><br/>Deny rules block actions you can't undo"]
+    L3["<b>3. Contain</b><br/>A sandbox limits what any command can reach"]
+    L4["<b>4. Check</b><br/>Hooks run the gate before work counts as done"]
+    L5["<b>5. Review</b><br/>CI, a separate reviewer, and branch rules"]
+    M(["Merged to main"])
 
-1. Revert the fix you just landed.
-2. Run the test.
-3. Confirm it fails — and fails for the *right reason*.
-4. Restore the fix.
+    S --> L1 --> L2 --> L3 --> L4 --> L5 --> M
+```
 
-If the test passes when the fix is reverted, the test is broken. The fix doesn't ship until the test is genuinely engaging.
+| Layer | Example of what it stops | Start from |
+|---|---|---|
+| 1. Explain | The agent "tidies up" an old version you pinned on purpose | [`CLAUDE.md.template`](onboarding/CLAUDE.md.template) |
+| 2. Forbid | `git reset --hard` wiping uncommitted work; reading `.env` | [`claude-settings.template.json`](onboarding/claude-settings.template.json) |
+| 3. Contain | A dependency's install script reading your secrets | [Sandbox settings](process/guardrails-over-prompts.md#3-auto-mode-and-the-sandbox-instead-of-approving-everything) |
+| 4. Check | Opening a pull request while tests are failing; committing to `main` | [Pre-PR hook](onboarding/check-before-pr.sh.template), [branch guard](onboarding/guard-main-branch.sh.template), [Stop hook](onboarding/on-stop.sh.template) |
+| 5. Review | Code that passes every check but doesn't do what the spec asked | [`REVIEW.md.template`](onboarding/REVIEW.md.template) |
 
-**The bug story.** Three sessions in a row on a real project shipped tests that passed regardless of whether the underlying fix was working:
+No single layer is airtight. Deny rules and hooks match command text, so they catch honest mistakes, not a determined workaround. The settings and hook templates are written for Claude Code; with another agent, the ideas in layers 1 and 5 carry over directly. The full reasoning and known limits are in [Guardrails over prompts](process/guardrails-over-prompts.md).
 
-- A security guard test that passed because the original regex matched the function name appearing *anywhere* in a policy clause body — including in a side-branch where the rule didn't apply. The leak the guard was supposed to catch (an `OR`-branch with a bare equality) wasn't matched. Caught only when someone deliberately reverted the fix and the test passed.
-- A CSV precision test that passed regardless of whether the implementation rounded sum-of-rounded or round-of-sum. The test asserted output bytes; both implementations produced the same bytes for the chosen fixture.
-- An atomicity test for a multi-step mutation that passed whether the rollback was correct, broken, or absent. The throw was injected at the function-call boundary; no mutation had happened yet, so there was nothing to roll back.
+## A test you've never seen fail isn't a test
 
-After these three, the discipline became standard practice. Audit time roughly doubled for security-critical changes. The pattern catches a class of bug that no amount of reading-the-test-carefully would.
+This is the habit the rest of the handbook is built on, called **deliberate-violation verification**. After fixing a bug and writing a test for it, put the bug back and check that the test notices.
 
-This is the whole handbook in miniature: a pattern named, the failure mode that motivated it, the discipline that prevents recurrence, and the cost honestly stated.
+```mermaid
+flowchart TD
+    A["Fix the bug and write a test"] --> B["Put the bug back on purpose"]
+    B --> C{"Does the test fail,<br/>for the right reason?"}
+    C -- "Yes" --> D(["The test works.<br/>Restore the fix and ship."])
+    C -- "No" --> E["The test is broken.<br/>Rewrite it."]
+    E --> B
+```
 
-The full pattern catalogue is in [`patterns/`](patterns/). Each file follows this shape: problem, mechanism, where it's enforced (specific files and tests), the bug story, deliberate-violation walkthrough.
+**The bug story.** Three sessions in a row on a real project shipped tests that passed whether or not the fix worked:
 
-## Differences from other engineering writing
+- **A security check** looked for a function name *anywhere* in a database access rule, so it passed even when the part that leaked data was unprotected.
+- **A rounding test** used numbers where the right and wrong methods happened to give the same answer.
+- **An undo test** triggered its failure before anything had changed, so there was nothing to undo.
 
-A few opinionated calls about what this is and isn't:
+All three looked fine to read. The cost is real: audit time roughly doubled for security-critical changes. [Read the full pattern](patterns/test-correctness/deliberate-violation-verification.md).
 
-- **Not a list of best practices.** "Best practices" lists are the mode collapse of engineering writing. This is a stance, with evidence.
-- **Not a tutorial.** If you're learning Next.js or Postgres, look elsewhere first.
-- **Not framework-specific advice.** The patterns work with any agent, any framework with similar primitives. Tigress uses Next.js + Supabase; the patterns generalize to other stacks with the same shape.
-- **Not project-specific.** Tigress is the canonical example, but the patterns are not Tigress-shaped. Where a pattern only generalizes within a narrow domain (e.g., LLM-proxy security), it's tagged that way.
-- **Has a bias.** The bias is toward defense-in-depth, automated guards over conventions, and tests that demonstrably catch their target bugs. If you disagree with that bias, this handbook will frustrate you, which is fine.
+## Where to start
 
-## How to use it
+| You want to… | Go to |
+|---|---|
+| Set up a new project | [Bootstrap guide](onboarding/new-project-bootstrap.md): nine steps, using the templates |
+| Make an existing project safer for agents | [Guardrails over prompts](process/guardrails-over-prompts.md) |
+| Write better instructions for an agent | [Session prompt template](process/session-prompt-template.md) |
+| Review what an agent produced | [Audit checklist](process/audit-pass-checklist.md) |
+| Solve a specific problem | [Browse the patterns](#whats-inside) |
+| See what goes wrong in practice | The case studies: [a data leak](case-studies/01-security-rls-leak.md), [a slow page](case-studies/02-performance-n-plus-1.md), [a credit spent twice](case-studies/03-correctness-race-condition.md) |
+| Ship a feature that calls an LLM | [OWASP LLM checklist](security/owasp-llm-checklist.md) and [`patterns/llm/`](patterns/llm/) |
 
-- **As a reference.** Browse [`patterns/`](patterns/) when you're solving a specific problem and want to see if there's a codified shape.
-- **As project bootstrapping.** Start with [`onboarding/`](onboarding/) for a step-by-step setup using the templates.
-- **As agent context.** The [`skills/`](skills/) directory contains two SKILL.md packages — `session-prompt-author` for drafting agent prompts and `session-auditor` for reviewing what the agent produced. Drop them into a project's `.claude/skills/` (or your agent's equivalent) to operationalize the spec → execute → audit loop.
-- **As an ADR seed.** [`decisions/adr-format.md`](decisions/adr-format.md) is the format used here, with three worked examples in [`decisions/examples/`](decisions/examples/).
-- **As an incident-postmortem template.** The three [`case-studies/`](case-studies/) show the shape: context, symptom, root cause, fix, what got better afterward, lessons. Each maps to specific patterns that would have prevented or detected the issue.
+## The five principles
 
-## Relationship to GitHub Spec-Kit
+| Principle | In plain words |
+|---|---|
+| [Defense-in-depth authorization](principles/defense-in-depth-authorization.md) | Check permission at the page, the server, and the database. If one check is wrong, the others still hold. |
+| [Mock/real parity](principles/mock-real-parity.md) | The app runs fully with fake services as well as real ones, and the two behave the same. |
+| [Module boundary discipline](principles/module-boundary-discipline.md) | If a part of the code is meant to be separate, a test enforces it, not a comment. |
+| [Atomic state](principles/atomic-state.md) | Changes that belong together all happen or none do. No half-finished updates. |
+| [Single source of truth](principles/single-source-of-truth.md) | Work out a value once and use it everywhere, so the PDF and the screen can't disagree. |
 
-Spec-Kit and this handbook overlap in the same neighbourhood — spec-driven development with AI coding agents — but solve different problems. Spec-Kit is tooling and ergonomics; the handbook is discipline and evidence. They layer cleanly. See [`spec-kit-comparison.md`](spec-kit-comparison.md) for the full breakdown including where each is stronger and how to use them together.
+You don't need all five. The [bootstrap guide](onboarding/new-project-bootstrap.md) helps you pick.
 
-## License
+## What's inside
 
-MIT. See <LICENSE>.
+| Folder | What you'll find |
+|---|---|
+| [`principles/`](principles/) | The five principles above |
+| [`patterns/`](patterns/) | 27 solutions to recurring problems, grouped below |
+| [`process/`](process/) | 7 guides to running the loop: specs, the gate, guardrails, audits, commits, migrations |
+| [`onboarding/`](onboarding/) | The bootstrap guide and templates to copy into your project |
+| [`skills/`](skills/) | 2 skills an agent can load: [`session-prompt-author`](skills/session-prompt-author/SKILL.md) writes specs, [`session-auditor`](skills/session-auditor/SKILL.md) reviews the result |
+| [`case-studies/`](case-studies/) | 3 sanitized incident reports: what broke, why, and what changed |
+| [`security/`](security/) | LLM security checklist and a threat model template |
+| [`decisions/`](decisions/) | A format for recording decisions, with 3 real examples |
+| [`scripts/`](scripts/) | Upkeep for this repo, including 97 test cases for the hook templates |
 
-## Author
+**The patterns by group:**
+
+| Group | Count | Covers |
+|---|---|---|
+| [`universal/`](patterns/universal/) | 7 | Almost any project: mock parity, one-time transformers, module boundary tests, pinned versions, convention guards, session handovers, isolated tests |
+| [`test-correctness/`](patterns/test-correctness/) | 4 | Making sure tests catch what they claim to: deliberate violations, repeated-query guards, role-permission matrix, rollback testing |
+| [`web/`](patterns/web/) | 6 | Next.js with Supabase or Postgres: server-only code, origin checks, Stripe retries, database access rules, all-or-nothing updates, settings from the database |
+| [`llm/`](patterns/llm/) | 6 | Apps that call an LLM: rate limits, safe error messages, prompt-injection detection, input wrapping, size limits, removing personal data |
+| [`domain/`](patterns/domain/) | 4 | Specific features: credit ledgers with refunds, mixed author types, knockout brackets, settings that aren't built yet |
+
+## Where this comes from
+
+These practices were extracted from real projects:
+
+- [Tigress](https://github.com/rajivjc/Tigress): a club management platform shipped to a Singapore venue (1173 tests, ~54k lines of code, 27+ structured AI-coding sessions)
+- [DeFlatter](https://github.com/rajivjc/deflatter): an LLM-proxy app
+- [Kita](https://github.com/rajivjc/kita): a running club coordinator
+- [TableStakes](https://github.com/rajivjc/tablestakes): a negotiation simulator
+
+The guardrails also draw on Anthropic's [Rethinking Claude Code best practices](https://claude.dev/blog/rethinking-claude-code-best-practices/) (December 2026).
+
+## What to expect
+
+- **It has a bias.** It favours several layers of protection, automated checks over good intentions, and tests proven to catch their bug. If you disagree with that, this handbook will frustrate you, which is fine.
+- **It isn't a tutorial.** If you're learning Next.js or Postgres, look elsewhere first.
+- **It isn't tied to one stack.** Examples lean on Next.js and Supabase, but most ideas carry over. Narrower ones are labelled.
+- **It states the costs.** These habits take time, and the pages say where they aren't worth it.
+
+Wondering how this compares to GitHub Spec-Kit? Spec-Kit is tooling, this is discipline, and they work together. See [the comparison](spec-kit-comparison.md).
+
+## Author and license
 
 Built and used by [Rajiv Cheriyan](https://github.com/rajivjc) across multiple shipped projects. Patterns evolve with practice; old pages don't get retconned.
 
-If you find a bug in a pattern (a case where it doesn't generalize, or a counterexample), open an issue — the failure mode is part of the pattern's value.
+Found a case where a pattern doesn't hold? Open an issue. The failure is part of the pattern's value.
+
+MIT licensed. See [LICENSE](LICENSE).
