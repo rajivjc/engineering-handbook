@@ -24,7 +24,9 @@
       "Bash(git push * -f*)",
       "Bash(gh pr merge)",
       "Bash(gh pr merge *)",
-      "Bash(gh api *merge*)",
+      "Bash(gh api *pulls/*/merge*)",
+      "Bash(gh api *merges*)",
+      "Bash(gh api graphql*erge*)",
       "Edit(/.claude/settings*.json)",
       "Edit(/.claude/hooks/**)",
       "Edit(/scripts/verify.sh)"

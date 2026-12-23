@@ -54,7 +54,7 @@ An abridged view of what it denies:
       "Bash(git * --hard*)", "Bash(git clean *)", "Bash(git restore *)",
       "Bash(git checkout -- *)", "Bash(git checkout -f*)", "Bash(git stash drop *)",
       "Bash(git branch -D *)", "Bash(git push --force*)", "Bash(git push -f*)",
-      "Bash(gh pr merge)", "Bash(gh pr merge *)", "Bash(gh api *merge*)",
+      "Bash(gh pr merge)", "Bash(gh pr merge *)", "Bash(gh api *pulls/*/merge*)", "Bash(gh api *merges*)", "Bash(gh api graphql*erge*)",
       "Edit(/.claude/settings*.json)", "Edit(/.claude/hooks/**)", "Edit(/scripts/verify.sh)"
     ]
   }
@@ -70,6 +70,8 @@ Known limits, stated rather than glossed:
 - Bash rules match the command *text*. `Bash(git checkout -- *)` does not catch `git checkout .` or `sh -c '…'`. Deny rules narrow the common path; they are not a sandbox.
 - `Edit(...)` rules govern Claude's file-editing tools, not the shell. Without the sandbox, `sed -i scripts/verify.sh` through Bash still works. The sandbox (layer 3) and CODEOWNERS (layer 5) close that gap.
 - The file is only loaded when the session starts from the repository root.
+- Keep patterns narrow. `Bash(gh api *merge*)` looked safe and also blocked read-only calls such as `gh api repos/o/r/pulls/7 --jq .mergeable`; the template matches only the merge endpoints (`pulls/<n>/merge`, `merges`) and GraphQL calls that mention a merge (`mergePullRequest`, `enablePullRequestAutoMerge`).
+- A repository whose own workflow lets the agent merge (an ADR granting self-merge on green CI, say) should drop the merge denies, not fight them. Change merge authority with the same process the repository uses for any other decision.
 - Rules for your home folder (`Read(~/.ssh/**)`, `Read(~/.aws/**)`) belong in your own `~/.claude/settings.json`, not the repository's.
 - Find ignored secret files you may have forgotten with `git ls-files --others --ignored --exclude-standard --directory`.
 - `/rewind` does not undo changes made only by shell commands.
